@@ -21,7 +21,7 @@
 
 <p align="center"><img src="docs/demos/browser-checklist.gif" alt="Nova 通过真实的浏览器 MCP 操作勾选两个演示条目并准备审阅。" width="720"></p>
 
-[静态图片](docs/demos/browser-checklist.png) · [复现方法与 MCP 记录](docs/demos/README.md)
+[静态图片](docs/demos/browser-checklist.png) · [录制脚本](docs/demos/record-browser.mjs) · [MCP 记录](docs/demos/browser-evidence.json)
 
 这段录屏展示的是 Nova 的**浏览器工具路径**（专用演示页面，导航和点击都是
 真实的 MCP 调用）。它在 Linux 上录制，因此不代表 macOS/Windows 原生桌面操作，不包含模型

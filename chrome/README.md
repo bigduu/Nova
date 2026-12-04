@@ -34,6 +34,12 @@ controls are disabled, and a new valid state clears an older error. After a
 timeout, navigation, release, or Nova disconnect, request a new pairing.
 See the [popup tests](extension/test/popup.test.js) and [worker tests](extension/test/service-worker.test.js) for the pairing lifecycle. [Canonical MCP acceptance](../tests/e2e_chrome_canonical.rs) and [native-host tests](native-host/tests/) exercise the bridge. The [Chrome tracker](https://github.com/bigduu/Nova/issues/23) links the recorded browser and platform runs.
 
+## Wire protocol source
+
+- [Extension envelope and validation](extension/lib/protocol.js)
+- [Native host types](native-host/src/protocol.rs) and [Chrome message framing](native-host/src/framing.rs)
+- [Protocol tests](extension/test/protocol.test.js) and [bridge E2E](../tests/e2e_chrome_canonical.rs)
+
 ## Developer setup (macOS)
 
 1. Build the host:

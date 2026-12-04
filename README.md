@@ -25,7 +25,7 @@ Windows.
 
 <p align="center"><img src="docs/demos/browser-checklist.gif" alt="Nova uses real browser MCP actions to check two demo items and prepare a review." width="720"></p>
 
-[Static image](docs/demos/browser-checklist.png) · [Reproduce and inspect MCP evidence](docs/demos/README.md)
+[Static image](docs/demos/browser-checklist.png) · [Recording script](docs/demos/record-browser.mjs) · [MCP evidence](docs/demos/browser-evidence.json)
 
 This recording shows Nova's **browser tool path** (fixture page and real MCP
 navigation/click calls). It was captured on Linux, so it does not show native
