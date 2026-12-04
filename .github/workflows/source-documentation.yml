@@ -1,0 +1,27 @@
+name: Source documentation
+
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  admission:
+    name: Source documentation admission
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check source documentation admission
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -B scripts/test_check_source_documentation.py
+          python3 -B scripts/check_source_documentation.py "$PR_BASE_SHA" "$GITHUB_SHA" --pr-head "$PR_HEAD_SHA"
