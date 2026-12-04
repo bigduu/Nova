@@ -105,7 +105,7 @@ macOS 上产物是 `target/release/nova`，Windows 上是 `target/release/nova.e
 | [已发布的 v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0)（Homebrew 和 release 压缩包） | 截图、`zoom_region`、OCR、编号标记与 `click_mark`、鼠标键盘输入、含 `ax_read` / `read_ui` / `ax_activate` 的 AX/UIA 操作、`inspect_app`、托管的 `nova mcp`、Nova.app 开发预览版、可选 Chrome DevTools 旁路服务、需逐页配对的 [Chrome 桥](chrome/README.md)、窗口/应用、剪贴板、`batch_actions`（64 步上限 + 结构化失败）、`wait`。 |
 | `master`（开发前沿） | v0.3.0 之后尚未发版的改动 — 需要从源码构建。 |
 
-Nova.app 仍是**开发预览版**（ad-hoc 签名，未公证）。菜单栏状态和虚拟光标标为**预览**，真机验收尚未完成（[#34](https://github.com/bigduu/Nova/issues/34)、[#70](https://github.com/bigduu/Nova/issues/70)）。[审计记录](docs/readme-audit.md)。
+Nova.app 仍是**开发预览版**（ad-hoc 签名，未公证）。菜单栏状态和虚拟光标标为**预览**，真机验收尚未完成（[#34](https://github.com/bigduu/Nova/issues/34)、[#70](https://github.com/bigduu/Nova/issues/70)）。
 
 ## 在 MCP 客户端中使用
 
