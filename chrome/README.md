@@ -32,8 +32,7 @@ It refreshes on worker state notifications, without polling or replacing an
 unchanged reviewed candidate. Actions run one at a time; expired or revoked
 controls are disabled, and a new valid state clears an older error. After a
 timeout, navigation, release, or Nova disconnect, request a new pairing.
-See the [isolated popup acceptance](docs/popup-acceptance.md) for the tested
-lifecycle and fixture evidence.
+See the [popup tests](extension/test/popup.test.js) and [worker tests](extension/test/service-worker.test.js) for the pairing lifecycle. [Canonical MCP acceptance](../tests/e2e_chrome_canonical.rs) and [native-host tests](native-host/tests/) exercise the bridge. The [Chrome tracker](https://github.com/bigduu/Nova/issues/23) links the recorded browser and platform runs.
 
 ## Developer setup (macOS)
 
