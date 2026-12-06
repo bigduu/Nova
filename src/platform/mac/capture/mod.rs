@@ -22,6 +22,8 @@
 //! rather than open a second connection.
 
 pub mod broker;
+mod frame;
+mod run_loop;
 pub mod stream;
 
 /// Force CoreGraphics / the window-server connection to initialize once, before

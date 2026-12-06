@@ -344,7 +344,9 @@ pub fn run_daemon() -> ! {
     // The capture thread owns the StreamCapturer (and pumps the run loop the
     // unlock observer + frame delivery are serviced on).
     let (job_tx, job_rx) = std::sync::mpsc::channel::<Job>();
-    std::thread::spawn(move || capture_thread(job_rx));
+    let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || capture_thread(job_rx, wake_tx));
+    let wake = wake_rx.recv().expect("capture thread run loop");
 
     let active = Arc::new(AtomicI64::new(0));
     let last_activity = Arc::new(Mutex::new(Instant::now()));
@@ -360,10 +362,11 @@ pub fn run_daemon() -> ! {
                     *t = Instant::now();
                 }
                 let job_tx = job_tx.clone();
+                let wake = wake.clone();
                 let active = active.clone();
                 let last_activity = last_activity.clone();
                 std::thread::spawn(move || {
-                    serve_conn(conn, exe_mtime, &job_tx, &last_activity);
+                    serve_conn(conn, exe_mtime, &job_tx, &wake, &last_activity);
                     active.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -387,15 +390,15 @@ pub fn run_daemon() -> ! {
 }
 
 /// The one thread that talks to ScreenCaptureKit. Owns the warm stream;
-/// between requests it pumps the run loop (frame delivery + the unlock
-/// distributed notification land there) and does stream housekeeping (eager
-/// unlock invalidation, idle TTL).
-fn capture_thread(rx: std::sync::mpsc::Receiver<Job>) {
+/// between requests it services system notifications and the stream idle TTL.
+fn capture_thread(
+    rx: std::sync::mpsc::Receiver<Job>,
+    wake_tx: std::sync::mpsc::SyncSender<Arc<super::run_loop::RunLoopWake>>,
+) {
     let mut capturer = super::stream::StreamCapturer::new();
+    let wake = capturer.wake_handle();
+    wake_tx.send(wake.clone()).expect("capture daemon startup");
     loop {
-        // Pump doubles as the poll sleep — keeps notification delivery and
-        // SCStream scheduling serviced while idle.
-        super::stream::pump_run_loop(0.02);
         match rx.try_recv() {
             Ok(job) => {
                 if job.cancelled.load(Ordering::Acquire) {
@@ -422,7 +425,10 @@ fn capture_thread(rx: std::sync::mpsc::Receiver<Job>) {
                 // process is exiting, or the client vanished): nothing to do.
                 let _ = job.reply.send(JobEvent::Done(res));
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => capturer.housekeeping(),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                capturer.housekeeping();
+                wake.wait(Duration::from_millis(100));
+            }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => std::process::exit(0),
         }
     }
@@ -432,6 +438,7 @@ fn serve_conn(
     conn: UnixStream,
     exe_mtime_ms: u64,
     job_tx: &std::sync::mpsc::Sender<Job>,
+    wake: &super::run_loop::RunLoopWake,
     last_activity: &Arc<Mutex<Instant>>,
 ) {
     let _ = conn.set_write_timeout(Some(Duration::from_secs(5)));
@@ -488,6 +495,7 @@ fn serve_conn(
             let _ = write_err(&mut writer, "capture thread is gone (panicked?)", true);
             std::process::exit(EXIT_WEDGE);
         }
+        wake.signal();
         // Phase 1 — wait for the job to be DEQUEUED. Expiry here means the
         // daemon is busy with other clients' work (making progress), which is
         // the opposite of a wedge: answer cleanly, don't exit, don't let the
