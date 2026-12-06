@@ -45,6 +45,7 @@ use crate::display::view::ViewFrame;
 
 use super::frame::{duration_in_sample_ticks, sample_clock, sample_info, FrameState, Freshness};
 use super::run_loop::RunLoopWake;
+use super::window::{SelectedWindow, WindowLocator};
 
 /// What the live stream is currently targeting; used to decide whether a capture
 /// can reuse the running stream (no churn) or must reconfigure it.
@@ -145,10 +146,13 @@ struct Resolved {
 pub struct StreamCapturer {
     stream: Option<SCStream>,
     target: Option<Target>,
+    /// Dimensions currently applied to a window stream.
+    configured_window_size: Option<(u32, u32)>,
     excluded_window_ids: Vec<u32>,
     callbacks: Arc<CallbackState<Arc<image::RgbImage>>>,
     wake: Arc<RunLoopWake>,
     queue: DispatchQueue,
+    windows: WindowLocator,
     /// When the stream last served a capture — drives the idle TTL.
     last_use: Instant,
 }
@@ -178,8 +182,10 @@ impl StreamCapturer {
         Self {
             stream: None,
             target: None,
+            configured_window_size: None,
             excluded_window_ids: Vec::new(),
             callbacks: Arc::default(),
+            windows: WindowLocator::default(),
             wake: Arc::new(RunLoopWake::new()),
             // UserInitiated: deliver frames promptly without main-queue contention.
             queue: DispatchQueue::new("com.zenith.nova.capture", DispatchQoS::UserInitiated),
@@ -224,25 +230,25 @@ impl StreamCapturer {
 
     /// Capture the main display via the live stream. Returns the freshest frame.
     pub fn capture_display(&mut self) -> Result<RawCapture, String> {
-        self.capture_target(resolve_display)
+        self.capture_target(|_| resolve_display())
     }
 
     /// Capture a single on-screen window (matched like the one-shot path) via the
     /// live stream.
     pub fn capture_window(&mut self, query: &str) -> Result<RawCapture, String> {
-        self.capture_target(|| resolve_window(query))
+        self.capture_target(|windows| windows.resolve(query).map(resolve_window))
     }
 
     /// Capture a sub-rectangle of the display (zoom) via the live stream, using a
     /// source rect on the display filter — native-resolution crop, no separate
     /// one-shot path.
     pub fn capture_region(&mut self, rect: (f64, f64, f64, f64)) -> Result<RawCapture, String> {
-        self.capture_target(|| resolve_region(rect))
+        self.capture_target(|_| resolve_region(rect))
     }
 
     fn capture_target(
         &mut self,
-        resolve: impl FnOnce() -> Result<Resolved, String>,
+        mut resolve: impl FnMut(&mut WindowLocator) -> Result<Resolved, String>,
     ) -> Result<RawCapture, String> {
         // Target resolution can run while ScreenCaptureKit delivers a frame.
         // Count both that frame and the time spent resolving towards freshness.
@@ -254,7 +260,8 @@ impl StreamCapturer {
             idle_after: duration_in_sample_ticks(IDLE_CONFIRMATION_DELAY)
                 .map_or(u64::MAX, |ticks| requested_at.saturating_add(ticks)),
         };
-        let r = resolve()?;
+        let had_stream = self.stream.is_some();
+        let mut r = resolve(&mut self.windows)?;
         // Drain any pending screen-lock/unlock notification onto this thread's run
         // loop (a few 0-timeout passes service the queued mach message without
         // adding latency), then honor it: a stream that spanned a lock/screensaver
@@ -277,6 +284,11 @@ impl StreamCapturer {
         // must cold-rebuild NOW — its latest-frame slot still holds the last
         // pre-death frame, which a same-target capture would happily serve.
         self.reset_if_dead();
+        if had_stream && self.stream.is_none() && matches!(r.target, Target::Window(_)) {
+            // A stopped or unlocked stream invalidates any previously
+            // attested selection as well as its pixels.
+            r = resolve(&mut self.windows)?;
+        }
         self.last_use = Instant::now();
 
         // Exclusions require a restart, with independent callback state for the
@@ -293,10 +305,16 @@ impl StreamCapturer {
             &r.excluded_window_ids,
         );
         if need_new_target {
+            let window_size = matches!(r.target, Target::Window(_)).then_some((r.width, r.height));
+            let fps = if window_size.is_some() {
+                WINDOW_STREAM_FPS
+            } else {
+                STREAM_FPS
+            };
             let mut config = SCStreamConfiguration::new()
                 .with_width(r.width)
                 .with_height(r.height)
-                .with_fps(STREAM_FPS)
+                .with_fps(fps)
                 .with_queue_depth(3)
                 .with_shows_cursor(false);
             if let Some(rect) = r.source_rect {
@@ -304,14 +322,20 @@ impl StreamCapturer {
             }
             if let Some(stream) = &self.stream {
                 step(&format!("stream: retarget -> {:?}", r.target));
-                let updated = stream
-                    .update_configuration(&config)
-                    .map_err(|e| format!("update_configuration: {e}"))
-                    .and_then(|()| {
+                // Same-size window captures share their stream configuration.
+                let configuration =
+                    if window_size.is_some() && window_size == self.configured_window_size {
+                        Ok(())
+                    } else {
                         stream
-                            .update_content_filter(&r.filter)
-                            .map_err(|e| format!("update_content_filter: {e}"))
-                    });
+                            .update_configuration(&config)
+                            .map_err(|e| format!("update_configuration: {e}"))
+                    };
+                let updated = configuration.and_then(|()| {
+                    stream
+                        .update_content_filter(&r.filter)
+                        .map_err(|e| format!("update_content_filter: {e}"))
+                });
                 if let Err(error) = updated {
                     self.reset();
                     return Err(error);
@@ -328,6 +352,7 @@ impl StreamCapturer {
                 step(&format!("stream: start (target={:?})", r.target));
                 self.start_stream(&r.filter, &config)?;
             }
+            self.configured_window_size = window_size;
         }
         self.target = Some(r.target);
         self.excluded_window_ids = r.excluded_window_ids;
@@ -382,7 +407,9 @@ impl StreamCapturer {
             }
         }
         self.target = None;
+        self.configured_window_size = None;
         self.excluded_window_ids.clear();
+        self.windows.clear();
         // A callback still queued on a stopped stream keeps its old state.
         self.callbacks = Arc::default();
     }
@@ -440,6 +467,7 @@ impl StreamCapturer {
         );
         if let Err(e) = stream.start_capture() {
             self.callbacks = Arc::default();
+            self.windows.clear();
             return Err(format!("start_capture: {e}"));
         }
         self.stream = Some(stream);
@@ -588,8 +616,11 @@ fn register_screen_reveal_observer() {
 
 /// Keep up with a 60 Hz desktop. Idle samples need no pixel conversion.
 const STREAM_FPS: u32 = 60;
+/// Window streams can confirm an unchanged frame between display refreshes.
+const WINDOW_STREAM_FPS: u32 = 90;
 /// Give a just-flushed change one compositor interval to appear before an idle
-/// sample can certify previously captured pixels.
+/// sample can certify previously captured pixels, even at the faster window
+/// stream sampling rate.
 const IDLE_CONFIRMATION_DELAY: Duration =
     Duration::from_nanos(1_000_000_000_u64.div_ceil(STREAM_FPS as u64));
 /// A stalled stream must leave time for the broker's recovery path.
@@ -707,96 +738,8 @@ fn resolve_region(rect: (f64, f64, f64, f64)) -> Result<Resolved, String> {
     })
 }
 
-fn resolve_window(query: &str) -> Result<Resolved, String> {
-    step(&format!(
-        "stream: resolve window:{query:?} (SCShareableContent::get)"
-    ));
-    let content = SCShareableContent::create()
-        .with_on_screen_windows_only(true)
-        .with_exclude_desktop_windows(true)
-        .get()
-        .map_err(|e| format!("SCShareableContent::get: {e}"))?;
-    let q = query.to_lowercase();
-    let windows = content.windows();
-    let is_real = |w: &screencapturekit::shareable_content::SCWindow| {
-        if !w.is_on_screen() {
-            return false;
-        }
-        if w.title().unwrap_or_default().is_empty() {
-            return false;
-        }
-        let f = w.frame();
-        f.size.width > 0.0 && f.size.height > 0.0
-    };
-    // Pick the LARGEST matching on-screen window, deterministically. A query like
-    // "微信" matches several of WeChat's windows; `find` (first match) returns a
-    // different one as enumeration order shifts, so consecutive captures would keep
-    // RETARGETING the stream (and a retarget that stalls falls back to the
-    // wedge-prone one-shot path). Largest-area is stable AND is the real main window.
-    let window = windows
-        .iter()
-        .filter(|w| {
-            if !is_real(w) {
-                return false;
-            }
-            let title = w.title().unwrap_or_default();
-            let app = w
-                .owning_application()
-                .map(|a| a.application_name())
-                .unwrap_or_default();
-            title.to_lowercase().contains(&q) || app.to_lowercase().contains(&q)
-        })
-        .max_by(|a, b| {
-            let area = |w: &screencapturekit::shareable_content::SCWindow| {
-                let f = w.frame();
-                f.size.width * f.size.height
-            };
-            area(a)
-                .partial_cmp(&area(b))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
-        .ok_or_else(|| {
-            let mut avail: Vec<String> = windows
-                .iter()
-                .filter(|w| is_real(w))
-                .map(|w| {
-                    let title = w.title().unwrap_or_default();
-                    let app = w
-                        .owning_application()
-                        .map(|a| a.application_name())
-                        .unwrap_or_default();
-                    if app.is_empty() {
-                        title
-                    } else {
-                        format!("{app} — {title}")
-                    }
-                })
-                .collect();
-            avail.sort();
-            avail.dedup();
-            let more = avail.len().saturating_sub(25);
-            let shown = avail
-                .iter()
-                .take(25)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("; ");
-            let suffix = if more > 0 {
-                format!(" (+{more} more)")
-            } else {
-                String::new()
-            };
-            format!(
-                "no on-screen window matching {query:?} (matched against on-screen \
-                 windows' title or app name, case-insensitive). On-screen windows: \
-                 {shown}{suffix}"
-            )
-        })?;
-
-    let frame = window.frame();
-    if frame.size.width <= 0.0 || frame.size.height <= 0.0 {
-        return Err(format!("window {query:?} has zero size"));
-    }
+fn resolve_window(window: SelectedWindow) -> Resolved {
+    let [x, y, width, height] = window.bounds;
     // Size the capture from PHYSICAL (Retina) pixels, not logical points: a
     // window smaller than the cap would otherwise be rendered at 1×, throwing
     // away backing-scale detail and leaving small text soft. Multiplying by the
@@ -805,30 +748,24 @@ fn resolve_window(query: &str) -> Result<Resolved, String> {
     // correctly regardless of the output pixel size. Use the scale of the
     // display the window is ON (not the primary's) so a window on a non-primary
     // display in a mixed-DPI setup isn't under- or over-sampled.
-    let scale = crate::platform::mac::geometry::scale_factor_at(
-        frame.origin.x + frame.size.width / 2.0,
-        frame.origin.y + frame.size.height / 2.0,
-    );
-    let phys_w = (frame.size.width * scale).round().max(1.0) as u32;
-    let phys_h = (frame.size.height * scale).round().max(1.0) as u32;
+    let scale = crate::platform::mac::geometry::scale_factor_at(x + width / 2.0, y + height / 2.0);
+    let phys_w = (width * scale).round().max(1.0) as u32;
+    let phys_h = (height * scale).round().max(1.0) as u32;
     let dims = compute_target_dims_capped(phys_w, phys_h, WINDOW_MAX_DIMENSION);
-    let pid = window.owning_application().map(|a| a.process_id());
-    let window_id = window.window_id();
-    let filter = SCContentFilter::create().with_window(window).build();
-    Ok(Resolved {
-        filter,
+    Resolved {
+        filter: window.filter,
         width: dims.width,
         height: dims.height,
         source_rect: None,
         view: ViewFrame {
-            origin: (frame.origin.x, frame.origin.y),
-            region: (frame.size.width, frame.size.height),
+            origin: (x, y),
+            region: (width, height),
             screenshot: (dims.width as f64, dims.height as f64),
         },
-        window_pid: pid,
-        target: Target::Window(window_id),
+        window_pid: window.pid,
+        target: Target::Window(window.id),
         excluded_window_ids: Vec::new(),
-    })
+    }
 }
 
 #[cfg(test)]
