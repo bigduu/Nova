@@ -905,7 +905,6 @@ impl NovaServer {
         // Capture via `crate::platform::screen_capture()`. `preflight`
         // in the error distinguishes a real Screen-Recording denial (fix the
         // responsible `parent=` process) from a capture-stack failure.
-        let diag = capture_permission_diag();
         // Matches the old derived-Debug rendering of the broker's
         // `CaptureRequest` (`Region { rect: (…) }` / `Window { query: "…" }`)
         // so log lines and the backstop-timeout error stay byte-identical
@@ -915,7 +914,7 @@ impl NovaServer {
             (None, Some(query)) => format!("Window {{ query: {query:?} }}"),
             (None, None) => "Display".to_string(),
         };
-        tracing::info!(target: "nova::capture", "capture {desc} — {diag}");
+        tracing::info!(target: "nova::capture", "capture {desc} — {}", capture_permission_diag());
         let task = tokio::task::spawn_blocking(move || {
             let sc = crate::platform::screen_capture();
             match (region, &window) {
@@ -926,10 +925,17 @@ impl NovaServer {
         });
         match tokio::time::timeout(CAPTURE_BACKSTOP, task).await {
             Ok(Ok(Ok(raw))) => Ok(raw),
-            Ok(Ok(Err(e))) => Err(format!("screenshot capture failed: {e} [{diag}]")),
-            Ok(Err(join_err)) => Err(format!("capture task failed: {join_err} [{diag}]")),
+            Ok(Ok(Err(e))) => Err(format!(
+                "screenshot capture failed: {e} [{}]",
+                capture_permission_diag()
+            )),
+            Ok(Err(join_err)) => Err(format!(
+                "capture task failed: {join_err} [{}]",
+                capture_permission_diag()
+            )),
             Err(_) => {
                 reset_capture_connection();
+                let diag = capture_permission_diag();
                 Err(format!(
                     "capture of {desc} did not return within {CAPTURE_BACKSTOP:?} — \
                      the recovery ladder itself is stuck (preflight below: \

@@ -9,10 +9,10 @@
 //! forever.
 //!
 //! This replaces it with ONE long-lived `SCStream` that stays connected. Frames
-//! arrive continuously on a background GCD dispatch queue into a latest-frame slot;
-//! a capture just reads the freshest frame from that slot. Because the connection
-//! is never torn down between captures (repeated captures of the same window — the
-//! exact failing case — reuse it), there is no per-capture `port_destroyed` and no
+//! arrive on a background GCD dispatch queue. Pixel-bearing frames are copied
+//! out of the stream's buffer pool before the callback returns. The connection
+//! stays open between captures (repeated captures of the same window — the
+//! exact failing case — reuse it), avoiding per-capture `port_destroyed` and the
 //! reconnect wedge. Delivering frames on a custom dispatch queue (not the main
 //! queue) also means the worker thread never blocks waiting on a main-queue
 //! completion, structurally avoiding the deadlock the one-shot path had.
@@ -23,12 +23,12 @@
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
 use screencapturekit::cg::CGRect;
-use screencapturekit::cm::{CMSampleBuffer, CMSampleBufferExt};
+use screencapturekit::cm::{CMSampleBuffer, CMSampleBufferExt, SCFrameStatus};
 use screencapturekit::dispatch_queue::{DispatchQoS, DispatchQueue};
 use screencapturekit::screenshot_manager::CGImageExt;
 use screencapturekit::shareable_content::{SCShareableContent, SCWindow};
@@ -42,6 +42,9 @@ use crate::display::scaling::{
     compute_target_dims, compute_target_dims_capped, REGION_MAX_DIMENSION, WINDOW_MAX_DIMENSION,
 };
 use crate::display::view::ViewFrame;
+
+use super::frame::{duration_in_sample_ticks, sample_clock, sample_info, FrameState, Freshness};
+use super::run_loop::RunLoopWake;
 
 /// What the live stream is currently targeting; used to decide whether a capture
 /// can reuse the running stream (no churn) or must reconfigure it.
@@ -106,44 +109,19 @@ fn overlay_exclusions(content: &SCShareableContent) -> (Vec<SCWindow>, Vec<u32>)
     (windows, ids)
 }
 
-/// The most recent decoded frame, plus a monotonically increasing sequence number
-/// so a capture can wait for a frame produced AFTER it (re)targeted the stream.
-struct Latest {
-    rgb: image::RgbImage,
-    seq: u64,
+struct CallbackState<T> {
+    frames: Mutex<FrameState<T>>,
+    dead: AtomicBool,
+    waiting_for_frame: AtomicBool,
 }
 
-/// Old stream closures keep their old Arcs, including callbacks that were
-/// already decoding when stop_capture completed. A new stream must not share
-/// their publication slot, counter or delegate flag after exclusions change.
-fn replace_callback_state(
-    latest: &mut Arc<Mutex<Option<Latest>>>,
-    seq: &mut Arc<AtomicU64>,
-    dead: &mut Arc<AtomicBool>,
-) {
-    *latest = Arc::new(Mutex::new(None));
-    *seq = Arc::new(AtomicU64::new(0));
-    *dead = Arc::new(AtomicBool::new(false));
-}
-
-fn publish_frame(latest: &Mutex<Option<Latest>>, seq: &AtomicU64, rgb: image::RgbImage) {
-    let n = seq.fetch_add(1, Ordering::AcqRel) + 1;
-    if let Ok(mut slot) = latest.lock() {
-        *slot = Some(Latest { rgb, seq: n });
-    }
-}
-
-fn available_frame(
-    latest: &Mutex<Option<Latest>>,
-    base: Option<u64>,
-    grace_elapsed: bool,
-) -> Option<image::RgbImage> {
-    let slot = latest.lock().ok()?;
-    let latest = slot.as_ref()?;
-    match base {
-        None => Some(latest.rgb.clone()),
-        Some(b) if latest.seq > b || grace_elapsed => Some(latest.rgb.clone()),
-        Some(_) => None,
+impl<T> Default for CallbackState<T> {
+    fn default() -> Self {
+        Self {
+            frames: Mutex::default(),
+            dead: AtomicBool::new(false),
+            waiting_for_frame: AtomicBool::new(false),
+        }
     }
 }
 
@@ -162,23 +140,17 @@ struct Resolved {
     excluded_window_ids: Vec<u32>,
 }
 
-/// Owns the long-lived stream. Driven from the single-threaded worker loop, so the
-/// stream/target are plain fields; only `latest`/`seq` are shared with the GCD
-/// output-handler thread via `Arc`.
+/// Owns the long-lived stream on the capture thread. Only the callback state
+/// and wake source are shared with the GCD output handler.
 pub struct StreamCapturer {
     stream: Option<SCStream>,
     target: Option<Target>,
     excluded_window_ids: Vec<u32>,
-    latest: Arc<Mutex<Option<Latest>>>,
-    seq: Arc<AtomicU64>,
+    callbacks: Arc<CallbackState<Arc<image::RgbImage>>>,
+    wake: Arc<RunLoopWake>,
     queue: DispatchQueue,
     /// When the stream last served a capture — drives the idle TTL.
     last_use: Instant,
-    /// Raised by the stream's stop/error delegate: the stream died underneath
-    /// us (replayd restarted, target window destroyed, …). Without this, a
-    /// same-target capture would keep serving the last good frame as a
-    /// "success" forever — stale screenshots with no error.
-    dead: Arc<AtomicBool>,
 }
 
 impl Default for StreamCapturer {
@@ -207,26 +179,28 @@ impl StreamCapturer {
             stream: None,
             target: None,
             excluded_window_ids: Vec::new(),
-            latest: Arc::new(Mutex::new(None)),
-            seq: Arc::new(AtomicU64::new(0)),
+            callbacks: Arc::default(),
+            wake: Arc::new(RunLoopWake::new()),
             // UserInitiated: deliver frames promptly without main-queue contention.
             queue: DispatchQueue::new("com.zenith.nova.capture", DispatchQoS::UserInitiated),
             last_use: Instant::now(),
-            dead: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    /// Consume the dead-stream flag; tear down + settle if it was raised.
+    pub(super) fn wake_handle(&self) -> Arc<RunLoopWake> {
+        self.wake.clone()
+    }
+
+    /// Tear down and settle if the stream stopped underneath us.
     fn reset_if_dead(&mut self) {
-        if self.dead.swap(false, Ordering::AcqRel) && self.stream.is_some() {
+        if self.callbacks.dead.load(Ordering::Acquire) && self.stream.is_some() {
             step("stream: stopped underneath us (replayd restarted / target gone) — rebuilding");
             self.reset();
             pump_run_loop(0.3);
         }
     }
 
-    /// Idle-time maintenance — call between requests (the daemon's capture
-    /// thread does, every pump tick):
+    /// Idle-time maintenance, called between requests:
     /// - eagerly tear down a stream that spanned a screen lock/unlock, instead
     ///   of waiting for the next capture: a stale-but-registered stream sitting
     ///   idle is exactly what new stream starts collide with;
@@ -272,11 +246,15 @@ impl StreamCapturer {
     ) -> Result<RawCapture, String> {
         // Target resolution can run while ScreenCaptureKit delivers a frame.
         // Count both that frame and the time spent resolving towards freshness.
-        let request_seq = self.seq.load(Ordering::Acquire);
-        let fresh_until = Instant::now() + FRESH_FRAME_GRACE;
+        let started_at = Instant::now();
+        let requested_at = sample_clock();
+        let freshness = Freshness {
+            sequence: self.callbacks.frames.lock().unwrap().sequence,
+            requested_at,
+            idle_after: duration_in_sample_ticks(IDLE_CONFIRMATION_DELAY)
+                .map_or(u64::MAX, |ticks| requested_at.saturating_add(ticks)),
+        };
         let r = resolve()?;
-        let exclusions_changed =
-            self.stream.is_some() && self.excluded_window_ids != r.excluded_window_ids;
         // Drain any pending screen-lock/unlock notification onto this thread's run
         // loop (a few 0-timeout passes service the queued mach message without
         // adding latency), then honor it: a stream that spanned a lock/screensaver
@@ -301,68 +279,70 @@ impl StreamCapturer {
         self.reset_if_dead();
         self.last_use = Instant::now();
 
-        let mut config = SCStreamConfiguration::new()
-            .with_width(r.width)
-            .with_height(r.height)
-            .with_fps(STREAM_FPS)
-            // Small queue: we only ever want the LATEST frame, not a backlog.
-            .with_queue_depth(3)
-            .with_shows_cursor(false);
-        if let Some(rect) = r.source_rect {
-            config = config.with_source_rect(rect);
-        }
-
-        // Filter-update completion doesn't drain an old output callback that
-        // may still be decoding. On an existing stream's exclusion-set change,
-        // use the existing stop/start path with independent callback state, so
-        // late old pixels/delegates cannot satisfy or stop the new capture.
-        if exclusions_changed {
+        // Exclusions require a restart, with independent callback state for the
+        // new filter. Target-only changes still reconfigure the same stream.
+        if self.stream.is_some() && self.excluded_window_ids != r.excluded_window_ids {
             self.reset();
-            replace_callback_state(&mut self.latest, &mut self.seq, &mut self.dead);
         }
 
-        // Keep ordinary target-only retarget and same-target reuse unchanged.
         // Reapplying unchanged config/filter emits no new frame and would stall.
-        let was_none = self.stream.is_none();
-        let target_changed = self.target != Some(r.target);
-        let retargeting = filter_changed(
+        let need_new_target = filter_changed(
             self.target,
             &self.excluded_window_ids,
             r.target,
             &r.excluded_window_ids,
         );
-        if was_none {
-            step(&format!("stream: start (target={:?})", r.target));
-            self.start_stream(&r.filter, &config)?;
-        } else if retargeting {
-            step(&format!("stream: retarget -> {:?}", r.target));
-            let s = self.stream.as_ref().unwrap();
-            if target_changed {
-                s.update_configuration(&config)
-                    .map_err(|e| format!("update_configuration: {e}"))?;
+        if need_new_target {
+            let mut config = SCStreamConfiguration::new()
+                .with_width(r.width)
+                .with_height(r.height)
+                .with_fps(STREAM_FPS)
+                .with_queue_depth(3)
+                .with_shows_cursor(false);
+            if let Some(rect) = r.source_rect {
+                config = config.with_source_rect(rect);
             }
-            s.update_content_filter(&r.filter)
-                .map_err(|e| format!("update_content_filter: {e}"))?;
+            if let Some(stream) = &self.stream {
+                step(&format!("stream: retarget -> {:?}", r.target));
+                let updated = stream
+                    .update_configuration(&config)
+                    .map_err(|e| format!("update_configuration: {e}"))
+                    .and_then(|()| {
+                        stream
+                            .update_content_filter(&r.filter)
+                            .map_err(|e| format!("update_content_filter: {e}"))
+                    });
+                if let Err(error) = updated {
+                    self.reset();
+                    return Err(error);
+                }
+                // Reject samples still queued from before the filter update.
+                // An idle observation can't fill the frame slot.
+                let retargeted_at = sample_clock();
+                self.callbacks
+                    .frames
+                    .lock()
+                    .unwrap()
+                    .retarget(retargeted_at);
+            } else {
+                step(&format!("stream: start (target={:?})", r.target));
+                self.start_stream(&r.filter, &config)?;
+            }
         }
-
-        // On a cold start or a retarget the latest frame (if any) belongs to the
-        // OLD target — clear it and require a brand-new frame so we never return
-        // stale/old-target pixels. On the SAME target reuse is fine: the latest
-        // frame already reflects the current screen (SCK pushes a frame on every
-        // change), so we only briefly wait for an even-fresher one.
-        let need_new_target = was_none || retargeting;
-        let base = if need_new_target {
-            if let Ok(mut slot) = self.latest.lock() {
-                *slot = None;
-            }
-            None
-        } else {
-            Some(request_seq)
-        };
         self.target = Some(r.target);
         self.excluded_window_ids = r.excluded_window_ids;
 
-        let rgb = match self.wait_for_frame(base, fresh_until) {
+        self.callbacks
+            .waiting_for_frame
+            .store(true, Ordering::SeqCst);
+        let frame = self.wait_for_frame(
+            (!need_new_target).then_some(&freshness),
+            started_at + FRESH_FRAME_GRACE,
+        );
+        self.callbacks
+            .waiting_for_frame
+            .store(false, Ordering::SeqCst);
+        let rgb = match frame {
             Ok(rgb) => rgb,
             Err(e) => {
                 // Self-heal: drop the (apparently stalled) stream so the NEXT
@@ -403,9 +383,8 @@ impl StreamCapturer {
         }
         self.target = None;
         self.excluded_window_ids.clear();
-        if let Ok(mut slot) = self.latest.lock() {
-            *slot = None;
-        }
+        // A callback still queued on a stopped stream keeps its old state.
+        self.callbacks = Arc::default();
     }
 
     fn start_stream(
@@ -413,116 +392,114 @@ impl StreamCapturer {
         filter: &SCContentFilter,
         config: &SCStreamConfiguration,
     ) -> Result<(), String> {
-        // The delegate is the ONLY way to learn the stream died underneath us
-        // (replayd restart, captured window destroyed): frames just stop, and
-        // the latest-frame slot would otherwise serve its stale last frame as
-        // a success forever.
-        self.dead.store(false, Ordering::Release);
-        let dead_on_stop = self.dead.clone();
-        let dead_on_err = self.dead.clone();
+        let stopped = self.callbacks.clone();
+        let stop_wake = self.wake.clone();
+        let failed = self.callbacks.clone();
+        let error_wake = self.wake.clone();
         let callbacks = screencapturekit::stream::delegate_trait::StreamCallbacks::new()
             .on_stop(move |err| {
                 step(&format!("stream: did_stop (err={err:?})"));
-                dead_on_stop.store(true, Ordering::Release);
+                stopped.dead.store(true, Ordering::Release);
+                stop_wake.signal();
             })
             .on_error(move |e| {
                 step(&format!("stream: error delegate fired ({e})"));
-                dead_on_err.store(true, Ordering::Release);
+                failed.dead.store(true, Ordering::Release);
+                error_wake.signal();
             });
         let mut stream = SCStream::new_with_delegate(filter, config, callbacks);
-        let latest = self.latest.clone();
-        let seq = self.seq.clone();
+        let state = self.callbacks.clone();
+        let wake = self.wake.clone();
         stream.add_output_handler_with_queue(
             move |sample: CMSampleBuffer, _ty: SCStreamOutputType| {
-                // Idle/blank frames (no screen change) have no decodable image —
-                // skip them and keep the previous good frame.
-                let Ok(cg) = sample.cg_image() else {
-                    return;
+                let (status, displayed_at) = sample_info(&sample);
+                // Retaining a sample can exhaust ScreenCaptureKit's surface
+                // pool and stall both pixel and idle delivery.
+                let pixels = match status {
+                    Some(SCFrameStatus::Complete | SCFrameStatus::Started) => decode_frame(&sample),
+                    None if !sample.image_buffer_ptr().is_null() => decode_frame(&sample),
+                    None => return,
+                    _ => None,
                 };
-                let (w, h) = (cg.width() as u32, cg.height() as u32);
-                let Ok(rgba) = cg.rgba_data() else {
-                    return;
-                };
-                let rgb_bytes = rgba_to_rgb(&rgba, w as usize, h as usize);
-                let Some(rgb) = image::RgbImage::from_raw(w, h, rgb_bytes) else {
-                    return;
-                };
-                publish_frame(&latest, &seq, rgb);
+                {
+                    let mut frames = state.frames.lock().unwrap();
+                    match (status, pixels) {
+                        (Some(SCFrameStatus::Idle), _) => frames.observe_idle(displayed_at),
+                        (_, Some(pixels)) => frames.publish(Arc::new(pixels), displayed_at),
+                        _ => frames.clear(),
+                    }
+                }
+                // The waiter sets its flag before inspecting the frame slot.
+                // There is no need to wake the thread with no pending capture.
+                if state.waiting_for_frame.load(Ordering::SeqCst) {
+                    wake.signal();
+                }
             },
             SCStreamOutputType::Screen,
             Some(&self.queue),
         );
-        stream
-            .start_capture()
-            .map_err(|e| format!("start_capture: {e}"))?;
+        if let Err(e) = stream.start_capture() {
+            self.callbacks = Arc::default();
+            return Err(format!("start_capture: {e}"));
+        }
         self.stream = Some(stream);
         Ok(())
     }
 
-    /// Return a frame from the latest-frame slot.
-    ///
-    /// - `base = None` (cold start / retarget): wait until ANY frame is present —
-    ///   the first frame of the new target — up to [`FRAME_WAIT_TIMEOUT`].
-    /// - `base = Some(seq)` (same target): prefer a frame published since the
-    ///   request began, then accept the latest cached frame at `fresh_until`.
     fn wait_for_frame(
         &self,
-        base: Option<u64>,
+        freshness: Option<&Freshness>,
         fresh_until: Instant,
     ) -> Result<image::RgbImage, String> {
         let deadline = Instant::now() + FRAME_WAIT_TIMEOUT;
         loop {
+            if self.callbacks.dead.load(Ordering::Acquire)
+                || SCREEN_REVEALED.load(Ordering::Relaxed)
+            {
+                return Err("stream invalidated while waiting for a frame".to_string());
+            }
             let now = Instant::now();
-            if let Some(rgb) = available_frame(&self.latest, base, now >= fresh_until) {
-                return Ok(rgb);
+            let pixels = self
+                .callbacks
+                .frames
+                .lock()
+                .unwrap()
+                .available(freshness, now >= fresh_until)
+                .map(|frame| frame.sample.clone());
+            if let Some(pixels) = pixels {
+                return Ok((*pixels).clone());
             }
             if now >= deadline {
                 return Err(format!(
                     "stream produced no frame within {FRAME_WAIT_TIMEOUT:?}"
                 ));
             }
-            // Pump this thread's CFRunLoop instead of a bare sleep. SCStream's
-            // frame delivery is scheduled on the run loop; in a plain CLI (no app
-            // run loop) the output handler never fires unless it is serviced.
-            // Doubles as the poll interval.
-            pump_run_loop(FRAME_POLL_INTERVAL.as_secs_f64());
+            let wake_at = if freshness.is_some() && now < fresh_until {
+                deadline.min(fresh_until)
+            } else {
+                deadline
+            };
+            self.wake.wait(wake_at.saturating_duration_since(now));
         }
     }
 }
 
-/// Run the current thread's CFRunLoop for `seconds`, so ScreenCaptureKit can
-/// deliver stream frames (and service its internal scheduling) while we wait.
-/// Also used by the capture daemon's idle loop as its poll sleep.
-pub(crate) fn pump_run_loop(seconds: f64) {
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFRunLoopRunInMode(
-            mode: *const std::ffi::c_void,
-            seconds: f64,
-            return_after_source_handled: u8,
-        ) -> i32;
-        static kCFRunLoopDefaultMode: *const std::ffi::c_void;
-    }
-    // SAFETY: standard CoreFoundation run-loop pump on the current thread.
+fn decode_frame(sample: &CMSampleBuffer) -> Option<image::RgbImage> {
+    let cg = sample.cg_image().ok()?;
+    let (w, h) = (cg.width() as u32, cg.height() as u32);
+    let rgba = cg.rgba_data().ok()?;
+    image::RgbImage::from_raw(w, h, rgba_to_rgb(&rgba, w as usize, h as usize))
+}
+
+/// Drain queued system notifications or let replayd finish a teardown,
+/// servicing the current thread's run loop throughout.
+fn pump_run_loop(seconds: f64) {
+    use core_foundation::runloop::{kCFRunLoopDefaultMode, CFRunLoop};
     let start = Instant::now();
-    unsafe {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, 0);
-    }
-    // CFRunLoopRunInMode returns IMMEDIATELY (kCFRunLoopRunFinished) when the run
-    // loop has no sources/timers to service — the daemon's steady state between
-    // captures, once the idle stream is stopped. Every caller uses this as a
-    // ~`seconds` poll interval (the capture thread's idle loop, wait_for_frame),
-    // so without backfilling the unslept remainder the idle loop spins a CPU core
-    // at 100% (a spinning daemon is also slow to answer handshakes, so clients
-    // mistake it for dead and spawn a SECOND daemon — two same-binary SCK clients,
-    // the exact replayd wedge this broker exists to prevent). Sleep the remainder
-    // so the interval holds regardless of source state; when sources DO exist
-    // CFRunLoopRunInMode already ran the full duration and checked_sub yields None
-    // (no extra sleep), leaving frame-delivery latency unchanged.
-    if seconds > 0.0 {
-        if let Some(rem) = Duration::from_secs_f64(seconds).checked_sub(start.elapsed()) {
-            std::thread::sleep(rem);
-        }
+    let duration = Duration::from_secs_f64(seconds);
+    CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, duration, false);
+    if let Some(remaining) = duration.checked_sub(start.elapsed()) {
+        std::thread::sleep(remaining);
     }
 }
 
@@ -609,19 +586,17 @@ fn register_screen_reveal_observer() {
     }
 }
 
-/// Frames per second for the live stream. Low enough to keep idle GPU/CPU cost
-/// negligible, high enough that a freshly-requested frame arrives in well under
-/// the old per-capture latency.
-const STREAM_FPS: u32 = 10;
-/// Max time to wait for a frame before declaring the stream stalled. Kept below
-/// the server's per-attempt capture timeout so a stall still leaves room to
-/// recover within that window.
+/// Keep up with a 60 Hz desktop. Idle samples need no pixel conversion.
+const STREAM_FPS: u32 = 60;
+/// Give a just-flushed change one compositor interval to appear before an idle
+/// sample can certify previously captured pixels.
+const IDLE_CONFIRMATION_DELAY: Duration =
+    Duration::from_nanos(1_000_000_000_u64.div_ceil(STREAM_FPS as u64));
+/// A stalled stream must leave time for the broker's recovery path.
 const FRAME_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
-const FRAME_POLL_INTERVAL: Duration = Duration::from_millis(20);
-/// Give the stream one configured frame period plus delivery and polling slack
-/// to show a just-rendered change. A static target can reuse its existing frame.
-const FRESH_FRAME_GRACE: Duration = Duration::from_millis(1000 / STREAM_FPS as u64)
-    .saturating_add(FRAME_POLL_INTERVAL.saturating_mul(2));
+/// Preserve the bounded same-target fallback on systems that do not attach
+/// usable idle timestamps. A new target still requires a pixel-bearing frame.
+const FRESH_FRAME_GRACE: Duration = Duration::from_millis(140);
 /// Stop the warm stream after this much idle time. Long enough that an agent
 /// taking screenshots in a loop never pays a cold start; short enough that nova
 /// doesn't sit on a replayd session (and the capture indicator) for hours.
@@ -862,59 +837,22 @@ mod tests {
 
     #[test]
     fn held_old_publisher_and_delegate_cannot_touch_replacement_stream() {
-        let mut latest = Arc::new(Mutex::new(None));
-        let mut seq = Arc::new(AtomicU64::new(0));
-        let mut dead = Arc::new(AtomicBool::new(false));
-        let old_latest = latest.clone();
-        let old_seq = seq.clone();
-        let old_dead = dead.clone();
-        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(0);
-        let (release_tx, release_rx) = std::sync::mpsc::sync_channel(0);
-        let publisher_latest = old_latest.clone();
-        let publisher_seq = old_seq.clone();
-        let delegate_dead = old_dead.clone();
-        let old_callback = std::thread::spawn(move || {
-            // Model a decoded old sample held before the real publication step.
-            let pixels = image::RgbImage::from_pixel(1, 1, image::Rgb([255, 0, 0]));
-            ready_tx.send(()).unwrap();
-            release_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-            publish_frame(&publisher_latest, &publisher_seq, pixels);
-            delegate_dead.store(true, Ordering::Release);
-        });
-        ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        // Same helper installed by capture_target after stopping a stream
-        // whose exclusion IDs changed. No SCStream or desktop is constructed.
-        replace_callback_state(&mut latest, &mut seq, &mut dead);
-        release_tx.send(()).unwrap();
-        old_callback.join().unwrap();
-
-        assert!(available_frame(&old_latest, None, false).is_some());
-        assert_eq!(old_seq.load(Ordering::Acquire), 1);
-        assert!(old_dead.load(Ordering::Acquire));
-        assert!(available_frame(&latest, None, false).is_none());
-        assert_eq!(seq.load(Ordering::Acquire), 0);
-        assert!(!dead.load(Ordering::Acquire));
-
-        let new_pixels = image::RgbImage::from_pixel(1, 1, image::Rgb([0, 255, 0]));
-        publish_frame(&latest, &seq, new_pixels.clone());
-        assert_eq!(available_frame(&latest, None, false), Some(new_pixels));
-        assert_eq!(seq.load(Ordering::Acquire), 1);
-        assert!(!dead.load(Ordering::Acquire));
-    }
-
-    #[test]
-    fn same_target_frame_selection_keeps_fresh_and_grace_behavior() {
-        let latest = Mutex::new(None);
-        let seq = AtomicU64::new(0);
-        assert!(available_frame(&latest, None, true).is_none());
-        let pixels = image::RgbImage::from_pixel(1, 1, image::Rgb([1, 2, 3]));
-        publish_frame(&latest, &seq, pixels.clone());
-        assert_eq!(
-            available_frame(&latest, Some(0), false),
-            Some(pixels.clone())
+        let mut capturer = StreamCapturer::new();
+        let old = capturer.callbacks.clone();
+        capturer.reset();
+        old.frames.lock().unwrap().publish(
+            Arc::new(image::RgbImage::from_pixel(1, 1, image::Rgb([255, 0, 0]))),
+            Some(1),
         );
-        assert!(available_frame(&latest, Some(1), false).is_none());
-        assert_eq!(available_frame(&latest, Some(1), true), Some(pixels));
+        old.dead.store(true, Ordering::Release);
+        assert!(capturer
+            .callbacks
+            .frames
+            .lock()
+            .unwrap()
+            .available(None, false)
+            .is_none());
+        assert!(!capturer.callbacks.dead.load(Ordering::Acquire));
     }
 
     #[test]

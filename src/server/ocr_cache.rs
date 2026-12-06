@@ -3,15 +3,18 @@ use crate::display::view::ViewFrame;
 use crate::platform::{self, OcrCaptureResult, OcrLine, OcrMode};
 #[cfg(target_os = "macos")]
 use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use super::{ocr_gate, ocr_run_timeout, OCR_ENCODE_TIMEOUT, OCR_QUEUE_TIMEOUT};
 
-/// A single remembered result per MCP session. The cache retains a digest and
-/// recognized text, so cloning the session does not copy or retain the pixels.
+// Short UI animations can alternate between several exact frames.
+const MAX_CACHED_RESULTS: usize = 4;
+
+/// A bounded cache of recognized text and pixel digests per MCP session.
 #[derive(Clone, Default)]
-pub(super) struct OcrCache(Arc<Mutex<Option<CachedOcr>>>);
+pub(super) struct OcrCache(Arc<Mutex<VecDeque<CachedOcr>>>);
 
 impl fmt::Debug for OcrCache {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -97,8 +100,8 @@ impl OcrCache {
             mode,
         };
         let prior = key.fingerprint.and_then(|_| {
-            let entry = self.0.lock().ok()?;
-            let cached = entry.as_ref().filter(|cached| cached.key == key)?;
+            let entries = self.0.lock().ok()?;
+            let cached = entries.iter().find(|cached| cached.key == key)?;
             Some(Arc::clone(&cached.lines))
         });
         let prepared = match prior {
@@ -144,11 +147,15 @@ impl OcrCache {
     fn remember(&self, key: OcrKey, result: OcrCaptureResult) -> Arc<[OcrLine]> {
         let lines: Arc<[OcrLine]> = result.lines.into();
         if key.fingerprint.is_some() && result.reusable && !lines.is_empty() {
-            if let Ok(mut entry) = self.0.lock() {
-                *entry = Some(CachedOcr {
+            if let Ok(mut entries) = self.0.lock() {
+                if let Some(index) = entries.iter().position(|cached| cached.key == key) {
+                    entries.remove(index);
+                }
+                entries.push_front(CachedOcr {
                     key,
                     lines: Arc::clone(&lines),
                 });
+                entries.truncate(MAX_CACHED_RESULTS);
             }
         }
         lines
@@ -263,5 +270,52 @@ mod tests {
                 .unwrap();
             assert!(matches!(retry, PreparedOcr::Jpeg(_)));
         }
+    }
+
+    #[test]
+    fn alternating_exact_frames_keep_their_own_results_until_evicted() {
+        let cache = OcrCache::default();
+        let capture = |blue| {
+            let mut raw = frame(8, 8);
+            raw.image.put_pixel(0, 0, image::Rgb([10, 20, blue]));
+            raw
+        };
+        for index in 0..MAX_CACHED_RESULTS as u8 {
+            let (key, _) = cache
+                .prepare(capture(index), languages(), OcrMode::Auto)
+                .unwrap();
+            let mut recognized = line();
+            recognized.text = index.to_string();
+            cache.remember(
+                key,
+                OcrCaptureResult {
+                    lines: vec![recognized],
+                    reusable: true,
+                },
+            );
+        }
+        for index in [0, 1, 0] {
+            let (_, result) = cache
+                .prepare(capture(index), languages(), OcrMode::Auto)
+                .unwrap();
+            let PreparedOcr::Cached(lines) = result else {
+                panic!("an exact recent frame should still be cached");
+            };
+            assert_eq!(lines[0].text, index.to_string());
+        }
+        let (key, _) = cache
+            .prepare(capture(99), languages(), OcrMode::Auto)
+            .unwrap();
+        cache.remember(
+            key,
+            OcrCaptureResult {
+                lines: vec![line()],
+                reusable: true,
+            },
+        );
+        let (_, evicted) = cache
+            .prepare(capture(0), languages(), OcrMode::Auto)
+            .unwrap();
+        assert!(matches!(evicted, PreparedOcr::Jpeg(_)));
     }
 }
