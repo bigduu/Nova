@@ -14,6 +14,8 @@ pub mod app_inspection;
 pub mod app_service;
 pub mod app_setup;
 pub mod app_status;
+#[cfg(target_os = "macos")]
+pub mod browser;
 pub mod capture;
 pub mod chrome_devtools;
 pub mod display;

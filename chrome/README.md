@@ -1,11 +1,32 @@
-# Nova for Chrome (developer preview)
+# Nova for Chromium
 
-This source-only preview is not included in the published v0.2.1 workflow.
-It is distinct from `nova chrome-devtools`, the optional Node-based launcher
-for the official Chrome DevTools MCP server.
+## Open with the bundled extension on macOS
 
-This directory contains the Chrome-specific half of Nova. It is deliberately
-isolated from the desktop/OCR server:
+With Nova.app running, start a separate browser session from the Nova CLI.
+
+```sh
+nova browser open
+```
+
+Nova finds Chrome for Testing or Chromium in `~/Applications` or
+`/Applications`. For a browser installed elsewhere, use
+`nova browser open --executable "/path/to/browser executable"`.
+The launcher loads the bundled extension and registers the matching native
+host inside a new temporary browser profile. It removes that profile when the
+browser exits normally. Install a supported browser first.
+[Chrome for Testing downloads](https://developer.chrome.com/docs/automation-and-testing/download-test-binaries)
+
+Use `nova mcp` in your MCP client. Navigate to the intended HTTP(S) page, open
+Nova from the browser's Extensions menu, and choose **Use this tab**. Ask the
+client to call `chrome_pair`, then confirm the displayed origin with
+**Pair this page**. Once paired, use `ax_read(target="paired_page")`.
+
+Google Chrome Stable requires its own extension installation flow.
+[Chrome extension distribution](https://developer.chrome.com/docs/extensions/how-to/distribute)
+
+## Extension and host
+
+The browser integration has two parts.
 
 - `extension/` is an unpacked Manifest V3 extension.
 - `native-host/` is the native messaging host and the reusable Nova.app Unix
@@ -22,10 +43,9 @@ without automatic page injection. Open its popup on an HTTP(S) page and click
 **Use this tab** for temporary access. **Allow this site** requests only the
 displayed scheme/hostname, across ports and without subdomains; Chrome stores
 that optional permission. **Revoke site access** removes it and revokes affected
-pairings. Neither a permission grant nor loading the packaged scripts pairs a
-document or returns its DOM to Nova. After navigation, enable and pair the new
-document again. File/incognito access remains off by default, and restricted
-Chrome pages are unsupported. No persistent content scripts are registered.
+pairings. A permission grant alone does not pair a document. After navigation,
+enable and pair the new document again. The popup accepts HTTP(S) pages only
+and excludes Chrome Web Store pages. Page scripts run when you enable a page.
 
 Keep the popup open to receive new Pair requests and authorization changes.
 It refreshes on worker state notifications, without polling or replacing an
@@ -61,22 +81,32 @@ See the [popup tests](extension/test/popup.test.js) and [worker tests](extension
    isolated test instance).
 5. On the intended page, open the extension popup and click **Use this tab**.
    Optionally choose **Allow this site** for ongoing permission on that host.
-6. Ask Nova to run `pair`, open the extension popup within 30 seconds, inspect
+6. Ask Nova to run `chrome_pair`, open the extension popup within 30 seconds, inspect
    the displayed origin, and click **Pair this page**.
 
-This is a developer workflow. The unpacked extension and ad-hoc/native-host
-installation are not a production distribution or a Chrome Web Store release.
-Production distribution also requires a signed, notarized host, audit-token /
-designated-requirement peer authentication beyond the current same-UID socket,
-and packaged end-to-end testing against a real Chrome installation.
+The native bridge uses a private same-user socket. The local developer workflow
+registers a source build of the unpacked extension.
 
 ## Tests
 
 ```sh
 npm test --prefix chrome/extension
-cargo test --manifest-path chrome/native-host/Cargo.toml
+cargo build --locked --manifest-path chrome/native-host/Cargo.toml
+NOVA_TEST_CHROME_HOST="$PWD/chrome/native-host/target/debug/nova-chrome-host" \
+  cargo test --locked --manifest-path chrome/native-host/Cargo.toml
 ```
 
 The JavaScript tests exercise the state machine and protocol without launching
 Chrome. The Rust tests cover native-messaging framing, NDJSON limits, message
 validation/redaction, socket-path safety, and peer-authentication helpers.
+
+The macOS browser acceptance uses a debug Nova binary and a Chrome for Testing
+executable. It opens two temporary profiles and verifies automatic extension
+loading, native-host connection, read refusal before pairing, and profile
+cleanup after interruption. Use the toolbar steps above to verify a paired read
+on a real HTTP(S) page.
+
+```sh
+cargo build --locked
+NOVA_TEST_CHROMIUM="/path/to/Google Chrome for Testing" node chrome/fixtures/managed-browser.mjs
+```

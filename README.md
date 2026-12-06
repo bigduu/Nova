@@ -245,6 +245,13 @@ exit reclaims an outstanding blocking stdin read. It does not make the
 `connect_stdio` library function's stdin cancellable inside a resident or
 embedded runtime.
 
+### Bundled Chromium extension
+
+On macOS, start Nova.app and run `nova browser open`. Nova opens an installed
+copy of Chrome for Testing or Chromium in a temporary profile with the Nova
+extension and native host already set up. Enable the intended page and confirm
+the pairing request from the extension. [Browser setup and tests](chrome/README.md)
+
 ### Chrome DevTools MCP sidecar
 
 For advanced Chrome page automation and debugging, Nova can launch the official

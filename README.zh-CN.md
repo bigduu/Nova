@@ -198,6 +198,13 @@ Windows 和 Linux 无界面构建提供普通的 stdio MCP。macOS 上 `mcp` 只
 回收尚未完成的阻塞 stdin 读取。它并不会让 `connect_stdio` 库函数在常驻或嵌入式运行时中的
 stdin 变得可取消。
 
+### Nova 内置 Chromium 扩展
+
+在 macOS 上，启动 Nova.app，再运行 `nova browser open`。Nova 会在独立临时
+配置中打开已安装的 Chrome for Testing 或 Chromium，并自动加载内置扩展和
+Native Messaging 桥。打开目标网页后，在扩展中选择 **Use this tab**，然后确认
+Nova 发出的配对请求。[使用方式与验证步骤](chrome/README.md)
+
 ### Chrome DevTools MCP sidecar
 
 如果需要更高级的 Chrome 页面自动化和调试，Nova 可以在桌面
