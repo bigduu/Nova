@@ -20,8 +20,7 @@ Windows.
 - **Accessibility-first control (v0.3.0):** AX-first `ax_read` / `ax_activate`
   that reject stale snapshots, a 64-step `batch_actions` limit with structured
   failure reports, the Nova.app permission owner (development preview) and an
-  optional Chrome DevTools sidecar. Latest release: **v0.3.0** —
-  [Releases](https://github.com/bigduu/Nova/releases/tag/v0.3.0).
+  optional Chrome DevTools sidecar. [Latest release](https://github.com/bigduu/Nova/releases/latest).
 
 <p align="center"><img src="docs/demos/browser-checklist.gif" alt="Nova uses real browser MCP actions to check two demo items and prepare a review." width="720"></p>
 
@@ -35,12 +34,12 @@ the `--npx` adapter and isolated browser.
 
 ## Install
 
-| Platform | Published v0.3.0 |
+| Platform | Install source |
 | --- | --- |
 | macOS 14+ (Homebrew) | `brew install bigduu/tap/nova` |
-| macOS 14+ (manual) | `nova-v0.3.0-universal-apple-darwin.tar.gz` from [Releases](https://github.com/bigduu/Nova/releases/tag/v0.3.0) |
-| Windows x86_64 | `nova-v0.3.0-x86_64-pc-windows-msvc.zip` |
-| Windows ARM64 | `nova-v0.3.0-aarch64-pc-windows-msvc.zip` |
+| macOS 14+ (manual) | `nova-v<version>-universal-apple-darwin.tar.gz` from [Releases](https://github.com/bigduu/Nova/releases/latest) |
+| Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
+| Windows ARM64 | `nova-v<version>-aarch64-pc-windows-msvc.zip` |
 | Linux | Desktop control is not supported (headless protocol checks only) |
 
 **Homebrew (macOS):**
@@ -57,9 +56,9 @@ below: usually `/opt/homebrew/bin/nova` on Apple Silicon and
 `/usr/local/bin/nova` on Intel Macs.
 
 **npm (macOS and Windows):** Homebrew stays the recommended macOS install.
-`@bigduu/nova` (package version 0.3.1) is a Node launcher that downloads the
-matching [v0.3.1](https://github.com/bigduu/Nova/releases/tag/v0.3.1) GitHub
-Release binary: universal macOS, or Windows x64 / ARM64. It does not install a
+`@bigduu/nova` is a Node launcher that downloads the GitHub Release binary
+matching its package version and the host platform. It supports universal
+macOS and Windows x64 / ARM64. It does not install a
 Linux desktop binary. The MCP Registry name is `io.github.bigduu/nova`.
 
 ```sh
@@ -927,8 +926,7 @@ Run the hermetic release checks before tagging:
 scripts/test-release-workflow.sh
 ```
 
-The published release is **v0.3.0**. When cutting the next release, make sure the tag matches the
-manifest version. Release tags must be protected from force updates;
+The release tag must match the manifest version. Release tags must be protected from force updates;
 the workflow also serializes runs by tag and re-verifies the tag before its first
 upload. The Nova.app asset must remain labeled
 **DEVELOPMENT ONLY** until all production distribution gates are complete:
