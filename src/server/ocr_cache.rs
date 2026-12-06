@@ -1,6 +1,7 @@
 use crate::capture::screenshot::{encode_raw_capture, RawCapture};
 use crate::display::view::ViewFrame;
 use crate::platform::{self, OcrCaptureResult, OcrLine, OcrMode};
+#[cfg(target_os = "macos")]
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -85,9 +86,12 @@ impl OcrCache {
     ) -> Result<(OcrKey, PreparedOcr), String> {
         // Vision reports when its result is reusable. Engines without that
         // support can go straight to the existing JPEG path.
+        #[cfg(target_os = "macos")]
+        let fingerprint = Some(Sha256::digest(raw.image.as_raw()).into());
+        #[cfg(not(target_os = "macos"))]
+        let fingerprint = None;
         let key = OcrKey {
-            fingerprint: cfg!(target_os = "macos")
-                .then(|| Sha256::digest(raw.image.as_raw()).into()),
+            fingerprint,
             dimensions: raw.image.dimensions(),
             languages,
             mode,
