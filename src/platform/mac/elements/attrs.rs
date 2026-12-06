@@ -6,7 +6,8 @@
 use accessibility::{AXAttribute, AXUIElement, Error as AxError};
 use accessibility_sys::{
     error_string, kAXErrorSuccess, kAXValueTypeCGPoint, kAXValueTypeCGSize, AXIsProcessTrusted,
-    AXUIElementCopyAttributeValue, AXUIElementGetPid, AXUIElementRef, AXValueGetValue, AXValueRef,
+    AXUIElementCopyAttributeValue, AXUIElementCopyMultipleAttributeValues, AXUIElementGetPid,
+    AXUIElementRef, AXValueGetTypeID, AXValueGetValue, AXValueRef,
 };
 use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
@@ -49,8 +50,14 @@ pub(crate) const CLICK_ACTIONS: &[&str] = &["AXPress", "AXOpen", "AXPick", "AXCo
 /// `AXValueGetValue` FFI. CGPoint is laid out `{x, y}` and CGSize `{width,
 /// height}`, so both fill a `[f64; 2]` in order.
 pub(crate) fn ax_pair(el: &AXUIElement, name: &'static str, value_type: u32) -> Option<(f64, f64)> {
-    let attr = AXAttribute::<CFType>::new(&CFString::from_static_string(name));
-    let value = el.attribute(&attr).ok()?;
+    pair_value(&ax_attribute(el, name)?, value_type)
+}
+
+fn pair_value(value: &CFType, value_type: u32) -> Option<(f64, f64)> {
+    // SAFETY: this call only returns the framework's AXValue type ID.
+    if value.type_of() != unsafe { AXValueGetTypeID() } {
+        return None;
+    }
     let ax_ref = value.as_CFTypeRef() as AXValueRef;
     let mut out = [0.0f64; 2];
     // SAFETY: `ax_ref` is the AXValue returned for this attribute; we ask for the
@@ -119,14 +126,84 @@ pub(crate) fn process_is_trusted() -> bool {
     unsafe { AXIsProcessTrusted() }
 }
 
+fn ax_attribute(el: &AXUIElement, name: &'static str) -> Option<CFType> {
+    let attr = AXAttribute::<CFType>::new(&CFString::from_static_string(name));
+    el.attribute(&attr).ok()
+}
+
 /// Read an arbitrary string-valued AX attribute.
 pub(crate) fn ax_string(el: &AXUIElement, name: &'static str) -> String {
-    let attr = AXAttribute::<CFType>::new(&CFString::from_static_string(name));
-    el.attribute(&attr)
-        .ok()
-        .and_then(|v| v.downcast_into::<CFString>())
+    ax_attribute(el, name).map_or_else(String::new, |value| string_value(&value))
+}
+
+fn string_value(value: &CFType) -> String {
+    value
+        .downcast::<CFString>()
         .map(|s| s.to_string())
         .unwrap_or_default()
+}
+
+/// Read a group of AX attributes in one provider call. Providers that reject
+/// the whole batch fall back to individual reads. A successful batch keeps one
+/// slot per name, including nulls and AX error values for missing attributes.
+pub(super) struct AttributeBatch<'a> {
+    element: &'a AXUIElement,
+    names: &'static [&'static str],
+    values: Option<CFArray<CFType>>,
+}
+
+impl<'a> AttributeBatch<'a> {
+    pub(super) fn read(element: &'a AXUIElement, names: &'static [&'static str]) -> Self {
+        let attributes: Vec<_> = names
+            .iter()
+            .map(|name| CFString::from_static_string(name))
+            .collect();
+        let attributes = CFArray::from_CFTypes(&attributes);
+        let mut values: CFArrayRef = std::ptr::null();
+        // SAFETY: the element and the borrowed array of names are live. A
+        // successful copy writes a retained CFArray to our out-pointer.
+        let error = unsafe {
+            AXUIElementCopyMultipleAttributeValues(
+                element.as_concrete_TypeRef(),
+                attributes.as_concrete_TypeRef(),
+                0,
+                &mut values,
+            )
+        };
+        let values = (error == kAXErrorSuccess && !values.is_null())
+            .then(|| unsafe { CFArray::<CFType>::wrap_under_create_rule(values) })
+            .filter(|values| values.len() as usize == names.len());
+        Self {
+            element,
+            names,
+            values,
+        }
+    }
+
+    fn value(&self, name: &'static str) -> Option<CFType> {
+        // Only names in this batch may be read through it. In particular the
+        // semantic walk leaves AXValue out until it has classified the node.
+        let index = self.names.iter().position(|&attr| attr == name)?;
+        match &self.values {
+            Some(values) => values.get(index as _).map(|value| value.clone()),
+            None => ax_attribute(self.element, name),
+        }
+    }
+
+    pub(super) fn text(&self, name: &'static str) -> String {
+        self.value(name)
+            .map_or_else(String::new, |value| string_value(&value))
+    }
+
+    pub(super) fn flag(&self, name: &'static str) -> Option<bool> {
+        bool_value(&self.value(name)?)
+    }
+
+    pub(super) fn rect(&self) -> Option<Rect> {
+        let (x, y) = pair_value(&self.value("AXPosition")?, kAXValueTypeCGPoint)?;
+        let (width, height) = pair_value(&self.value("AXSize")?, kAXValueTypeCGSize)?;
+        Some((x, y, width, height))
+    }
 }
 
 fn document_url_value(value: CFType) -> Option<String> {
@@ -156,18 +233,16 @@ pub(crate) fn ax_document_url(el: &AXUIElement) -> Option<String> {
 /// Read an arbitrary boolean-ish AX attribute. Cocoa controls use either
 /// CFBoolean or CFNumber for these states depending on the role/provider.
 pub(crate) fn ax_bool(el: &AXUIElement, name: &'static str) -> Option<bool> {
-    let attr = AXAttribute::<CFType>::new(&CFString::from_static_string(name));
-    let value = el.attribute(&attr).ok()?;
-    if value.instance_of::<CFBoolean>() {
-        return value.downcast_into::<CFBoolean>().map(bool::from);
-    }
-    if value.instance_of::<CFNumber>() {
-        return value
-            .downcast_into::<CFNumber>()
+    bool_value(&ax_attribute(el, name)?)
+}
+
+fn bool_value(value: &CFType) -> Option<bool> {
+    value.downcast::<CFBoolean>().map(bool::from).or_else(|| {
+        value
+            .downcast::<CFNumber>()
             .and_then(|number| number.to_i64())
-            .map(|number| number != 0);
-    }
-    None
+            .map(|number| number != 0)
+    })
 }
 
 /// Render an accessibility error with its symbolic name (e.g.
@@ -196,20 +271,11 @@ pub(crate) fn ax_description(el: &AXUIElement) -> String {
     ax_string(el, "AXDescription")
 }
 
-pub(crate) fn ax_help(el: &AXUIElement) -> String {
-    ax_string(el, "AXHelp")
-}
-
 /// The element's `AXValue` rendered as a string, if it holds one (e.g. an
 /// `AXStaticText`'s text, which div-rendered pages put here rather than in the
 /// title/description). Empty if absent or not string-convertible.
 pub(crate) fn ax_value_string(el: &AXUIElement) -> String {
-    let attr = AXAttribute::<CFType>::new(&CFString::from_static_string("AXValue"));
-    el.attribute(&attr)
-        .ok()
-        .and_then(|v| v.downcast_into::<CFString>())
-        .map(|s| s.to_string())
-        .unwrap_or_default()
+    ax_string(el, "AXValue")
 }
 
 /// The element's user-visible VALUE for a text-like control, else empty.
@@ -237,11 +303,14 @@ pub(crate) fn value_for_role(el: &AXUIElement, role: &str) -> String {
 
 /// Password/secure controls must be classified before their value is read.
 pub(crate) fn is_secure_field(el: &AXUIElement, role: &str, subrole: &str) -> bool {
+    is_secure_role(role, subrole) || ax_bool(el, "AXProtectedContent") == Some(true)
+}
+
+pub(super) fn is_secure_role(role: &str, subrole: &str) -> bool {
     role == "AXSecureTextField"
         || subrole == "AXSecureTextField"
         || role.to_ascii_lowercase().contains("secure")
         || subrole.to_ascii_lowercase().contains("secure")
-        || ax_bool(el, "AXProtectedContent") == Some(true)
 }
 
 /// The element's AX role (e.g. `AXButton`), or empty if it exposes none.
@@ -297,6 +366,34 @@ pub(crate) fn point_in_rect(px: f64, py: f64, r: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attribute_batch_keeps_missing_attributes_in_their_slots() {
+        use accessibility_sys::{kAXErrorAttributeUnsupported, kAXValueTypeAXError, AXValueCreate};
+
+        let unsupported = kAXErrorAttributeUnsupported;
+        // SAFETY: the AXError payload matches kAXValueTypeAXError. Transfer
+        // ownership of the newly created AXValue to CFType.
+        let error = unsafe {
+            let value = AXValueCreate(kAXValueTypeAXError, (&unsupported as *const i32).cast());
+            assert!(!value.is_null());
+            CFType::wrap_under_create_rule(value.cast())
+        };
+        let element = AXUIElement::system_wide();
+        let batch = AttributeBatch {
+            element: &element,
+            names: &["AXRole", "AXPosition", "AXEnabled"],
+            values: Some(CFArray::from_CFTypes(&[
+                CFString::new("AXButton").as_CFType(),
+                error,
+                CFBoolean::true_value().as_CFType(),
+            ])),
+        };
+        assert_eq!(batch.text("AXRole"), "AXButton");
+        assert!(batch.rect().is_none());
+        assert_eq!(batch.flag("AXEnabled"), Some(true));
+        assert!(batch.value("AXValue").is_none());
+    }
 
     #[test]
     fn semantic_metadata_document_url_accepts_cfstring_and_cfurl() {
