@@ -409,6 +409,8 @@ mod unix {
         // per-client brokers.
         let chrome_bridge = nova_chrome_bridge::ChromeBridge::bind_default()
             .context("bind Nova.app Chrome semantic bridge")?;
+        #[cfg(target_os = "macos")]
+        crate::server::start_ocr_warmup();
         status.set_service(crate::app_status::ServiceState::Ready);
         tracing::info!(
             socket = %socket.display(),
