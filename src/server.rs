@@ -4,6 +4,9 @@ use crate::platform::UiTree as _;
 use anyhow::{Context, Result};
 use rmcp::ServiceExt;
 
+mod ocr_cache;
+use ocr_cache::{OcrCache, RecognizedCapture};
+
 // ── MCP tool result helpers ─────────────────────────────────────────
 
 /// Create a successful text result.
@@ -107,6 +110,7 @@ pub struct NovaServer {
     /// phase of an action attempt. Provider dispatch deliberately runs after
     /// releasing this gate so a wedged AX/UIA RPC cannot block future reads.
     interaction_action_gate: std::sync::Arc<std::sync::Mutex<()>>,
+    ocr_cache: OcrCache,
     /// App-owned, least-privilege semantic channel to one explicitly paired
     /// Chrome document. Ordinary stdio/HTTP sessions deliberately leave this
     /// unset; only Nova.app or explicitly configured Windows managed MCP injects it.
@@ -2488,25 +2492,6 @@ impl NovaServer {
             Err(e) => return err_result(&e),
         };
 
-        // Encode once straight from the raw capture. The old path built an MCP
-        // base64 screenshot and immediately decoded it back to JPEG here.
-        let encode = tokio::task::spawn_blocking(move || {
-            crate::capture::screenshot::encode_raw_capture(raw)
-        });
-        let encoded = match tokio::time::timeout(OCR_ENCODE_TIMEOUT, encode).await {
-            Ok(Ok(Ok(encoded))) => encoded,
-            Ok(Ok(Err(error))) => {
-                return err_result(&format!("failed to encode OCR capture: {error}"));
-            }
-            Ok(Err(join_error)) => {
-                return err_result(&format!("OCR encode task failed: {join_error}"));
-            }
-            Err(_) => return err_result("OCR JPEG encoding timed out after 10s"),
-        };
-
-        let encoded_view = encoded.view;
-        let encoded_target_pid = encoded.target_pid;
-        let (jpeg, w, h) = (encoded.jpeg, encoded.width, encoded.height);
         let languages = p.languages.unwrap_or_else(|| {
             DEFAULT_OCR_LANGUAGES
                 .iter()
@@ -2514,53 +2499,26 @@ impl NovaServer {
                 .collect()
         });
         let mode: crate::platform::OcrMode = p.mode.unwrap_or(OcrModeParam::Auto).into();
-
-        // Bound admission as well as execution. Most importantly, move the
-        // owned permit into the blocking closure: Tokio cannot cancel Apple's
-        // synchronous Vision call, so an outer timeout must not release the
-        // slot while that call is still consuming resources in the background.
-        let permit = match tokio::time::timeout(OCR_QUEUE_TIMEOUT, ocr_gate().acquire_owned()).await
-        {
-            Ok(Ok(permit)) => permit,
-            Ok(Err(error)) => return err_result(&format!("OCR concurrency gate closed: {error}")),
-            Err(_) => {
-                return err_result(
-                    "OCR is busy: both recognition slots remained occupied for 5s; retry shortly",
-                );
-            }
-        };
-
-        // Recognition is blocking; run it off the async runtime with a mode-
-        // aware hard timeout so a stuck recognizer cannot starve the server.
-        let task = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            let lang_refs: Vec<&str> = languages.iter().map(String::as_str).collect();
-            crate::platform::ocr().recognize_with_mode(&jpeg, w, h, &lang_refs, mode)
-        });
-        let run_timeout = ocr_run_timeout(mode);
-        let lines = match tokio::time::timeout(run_timeout, task).await {
-            Ok(Ok(Ok(lines))) => lines,
-            Ok(Ok(Err(e))) => return err_result(&format!("OCR failed: {e}")),
-            Ok(Err(join_err)) => return err_result(&format!("OCR task failed: {join_err}")),
-            Err(_) => {
-                return err_result(&format!(
-                    "OCR mode={} timed out after {run_timeout:?}; its bounded worker slot will \
-                     remain reserved until the synchronous platform recognizer exits",
-                    mode.as_str()
-                ));
-            }
+        let RecognizedCapture {
+            dimensions: (w, h),
+            view: captured_view,
+            target_pid: captured_target_pid,
+            lines,
+        } = match self.ocr_cache.read(raw, languages, mode).await {
+            Ok(recognized) => recognized,
+            Err(error) => return err_result(&error),
         };
 
         // Commit the new coordinate frame only after recognition succeeds. A
         // busy gate, timeout, or platform error must not silently replace the
         // current view with an image/ROI the caller never received coordinates
         // for.
-        self.set_view(encoded_view);
+        self.set_view(captured_view);
         if p.roi.is_some() {
             // A ROI refines the existing view; preserve its input target, just
             // like zoom_region does.
         } else if p.window.is_some() {
-            self.set_target_pid(encoded_target_pid);
+            self.set_target_pid(captured_target_pid);
         } else {
             self.set_target_pid(None);
         }
@@ -2597,7 +2555,7 @@ impl NovaServer {
             ));
         }
         note.push_str("\nFull text:\n");
-        for line in &lines {
+        for line in lines.iter() {
             note.push_str(&line.text);
             note.push('\n');
         }

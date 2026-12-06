@@ -21,7 +21,7 @@ use objc2_vision::{
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use crate::platform::{OcrLine, OcrMode};
+use crate::platform::{OcrCaptureResult, OcrLine, OcrMode};
 
 /// Fast results at or above this mean confidence are returned immediately in
 /// [`OcrMode::Auto`]. UI text is normally well above this value; lower scores
@@ -55,6 +55,24 @@ pub fn recognize_with_mode(
     languages: &[&str],
     mode: OcrMode,
 ) -> Result<Vec<OcrLine>, String> {
+    recognize_capture(image, img_w, img_h, languages, mode).map(|result| result.lines)
+}
+
+fn recognize_capture(
+    image: &[u8],
+    img_w: u32,
+    img_h: u32,
+    languages: &[&str],
+    mode: OcrMode,
+) -> Result<OcrCaptureResult, String> {
+    let complete = |lines: Vec<OcrLine>| OcrCaptureResult {
+        reusable: !lines.is_empty(),
+        lines,
+    };
+    let fallback = |lines| OcrCaptureResult {
+        lines,
+        reusable: false,
+    };
     let fast = || {
         recognize_once(
             image,
@@ -75,23 +93,23 @@ pub fn recognize_with_mode(
     };
 
     match mode {
-        OcrMode::Fast => fast(),
-        OcrMode::Accurate => accurate(),
+        OcrMode::Fast => fast().map(complete),
+        OcrMode::Accurate => accurate().map(complete),
         OcrMode::Auto if fast_lacks_requested_languages(languages) => {
             let result = accurate();
             if matches!(&result, Ok(lines) if !lines.is_empty()) {
-                return result;
+                return result.map(complete);
             }
             match fast() {
-                Ok(lines) if !lines.is_empty() => Ok(lines),
-                _ => result,
+                Ok(lines) if !lines.is_empty() => Ok(fallback(lines)),
+                _ => result.map(fallback),
             }
         }
         OcrMode::Auto => {
             let fast = match fast() {
                 Ok(lines) => lines,
                 Err(fast_error) => {
-                    return accurate().map_err(|accurate_error| {
+                    return accurate().map(fallback).map_err(|accurate_error| {
                         format!(
                             "Vision Fast failed ({fast_error}); Accurate fallback failed \
                              ({accurate_error})"
@@ -101,17 +119,17 @@ pub fn recognize_with_mode(
             };
 
             if !needs_accurate_fallback(&fast) {
-                return Ok(fast);
+                return Ok(complete(fast));
             }
 
             match accurate() {
-                Ok(accurate) if !accurate.is_empty() => Ok(accurate),
-                Ok(_) => Ok(fast),
+                Ok(accurate) if !accurate.is_empty() => Ok(complete(accurate)),
+                Ok(_) => Ok(fallback(fast)),
                 Err(error) if !fast.is_empty() => {
                     tracing::warn!(
                         "Vision Accurate fallback failed after a usable Fast OCR result: {error}"
                     );
-                    Ok(fast)
+                    Ok(fallback(fast))
                 }
                 Err(error) => Err(format!(
                     "Vision Fast found no text and Accurate fallback failed ({error})"
@@ -298,6 +316,17 @@ impl crate::platform::OcrEngine for MacOcrEngine {
         mode: OcrMode,
     ) -> Result<Vec<OcrLine>, String> {
         crate::platform::mac::ocr::recognize_with_mode(image, img_w, img_h, languages, mode)
+    }
+
+    fn recognize_capture(
+        &self,
+        image: &[u8],
+        img_w: u32,
+        img_h: u32,
+        languages: &[&str],
+        mode: OcrMode,
+    ) -> Result<OcrCaptureResult, String> {
+        recognize_capture(image, img_w, img_h, languages, mode)
     }
 }
 

@@ -82,6 +82,10 @@ nova-chrome-bridge = { path = "chrome/native-host" }
 # crate itself still refuses to build off macOS (see the `compile_error!` in
 # `src/platform/mod.rs`), but that should be a fast, clean failure, not a
 # dependency-compile failure.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+# Use the Arm SHA-256 instructions when fingerprinting captured frames.
+sha2 = { version = "0.10.9", features = ["asm"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Verified, user-triggered initial Nova.app setup. Only stored/deflated ZIPs
 # are needed; native ditto preserves app metadata and download quarantine.
