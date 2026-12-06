@@ -428,6 +428,51 @@ fn actual_host_identity_is_broker_owned_live_and_replaced_on_reconnect() {
     drop(bridge);
 }
 
+#[cfg(unix)]
+#[test]
+fn last_handle_wakes_and_closes_an_idle_broker() {
+    let endpoint = Endpoint::new();
+    let bridge = ChromeBridge::bind(&endpoint.0).unwrap();
+    let other_handle = bridge.clone();
+    drop(bridge);
+    assert!(endpoint.0.exists());
+    drop(other_handle);
+
+    let deadline = Instant::now() + LIMIT;
+    while endpoint.0.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "idle broker did not remove its socket"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "latency measurement; run the release test with --ignored --nocapture"]
+fn measure_idle_native_bridge_status_latency() {
+    const SAMPLES: usize = 200;
+    let endpoint = Endpoint::new();
+    let bridge = ChromeBridge::bind(&endpoint.0).unwrap();
+    let driver = worker(Host::spawn(&endpoint, false), &["status"; SAMPLES + 1]);
+    ready(&bridge);
+
+    let mut elapsed = Vec::with_capacity(SAMPLES);
+    for _ in 0..SAMPLES {
+        let start = Instant::now();
+        assert_eq!(bridge.status().unwrap()["status"], "ok");
+        elapsed.push(start.elapsed());
+    }
+    elapsed.sort_unstable();
+    eprintln!(
+        "{SAMPLES} sequential status round trips: p50={:.3} ms, p95={:.3} ms",
+        elapsed[(SAMPLES - 1) / 2].as_secs_f64() * 1000.0,
+        elapsed[SAMPLES * 95 / 100 - 1].as_secs_f64() * 1000.0,
+    );
+    driver.join().unwrap().close();
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_real_system_cmd_hop_is_observed_without_claiming_chrome() {

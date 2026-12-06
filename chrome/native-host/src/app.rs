@@ -32,6 +32,8 @@ mod runtime {
     use crate::{configured_socket_path, AppBridgeConnection, AppBridgeListener};
     use anyhow::{anyhow, bail, Context, Result};
     use serde_json::{json, Map, Value};
+    #[cfg(unix)]
+    use std::os::unix::net::UnixStream;
     use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{mpsc, Arc};
@@ -40,7 +42,10 @@ mod runtime {
     const DEFAULT_TIMEOUT: Duration = Duration::from_secs(12);
     const PAIR_TIMEOUT: Duration = Duration::from_secs(32);
     const SHORT_TIMEOUT: Duration = Duration::from_secs(3);
+    #[cfg(windows)]
     const POLL_INTERVAL: Duration = Duration::from_millis(20);
+    #[cfg(unix)]
+    const POLL_INTERVAL: Duration = Duration::ZERO;
 
     const ROUTED_ACTIONS: &[&str] = &[
         "release",
@@ -55,6 +60,8 @@ mod runtime {
     #[derive(Clone)]
     pub struct ChromeBridge {
         sender: mpsc::Sender<Command>,
+        #[cfg(unix)]
+        wake: Arc<UnixStream>,
         sequence: Arc<AtomicU64>,
     }
 
@@ -78,16 +85,28 @@ mod runtime {
             let listener = AppBridgeListener::bind(path)?;
             listener.set_nonblocking(true)?;
             let (sender, receiver) = mpsc::channel();
+            #[cfg(unix)]
+            let (wake, wake_reader) = UnixStream::pair().context("create Chrome broker wakeup")?;
+            #[cfg(unix)]
+            wake.set_nonblocking(true)
+                .context("configure Chrome broker wakeup")?;
             std::thread::Builder::new()
                 .name("nova-chrome-app-bridge".to_string())
                 .spawn(move || {
-                    if let Err(error) = run_bridge(listener, receiver) {
+                    if let Err(error) = run_bridge(
+                        listener,
+                        receiver,
+                        #[cfg(unix)]
+                        wake_reader,
+                    ) {
                         eprintln!("Chrome bridge thread stopped: {error:#}");
                     }
                 })
                 .context("start Chrome app bridge thread")?;
             Ok(Self {
                 sender,
+                #[cfg(unix)]
+                wake: Arc::new(wake),
                 sequence: Arc::new(AtomicU64::new(1)),
             })
         }
@@ -131,6 +150,8 @@ mod runtime {
                     reply,
                 })
                 .context("Chrome bridge thread stopped")?;
+            #[cfg(unix)]
+            notify_broker(&self.wake);
             // The broker is the sole deadline authority. Waiting for its
             // decision guarantees that a timeout has already dropped the
             // native session (and therefore revoked the extension route)
@@ -457,7 +478,11 @@ mod runtime {
     /// Own the listener and native-host session until every [`ChromeBridge`]
     /// handle is dropped. Only one command and one terminal result can be in
     /// flight, so request replay and result ambiguity cannot cross MCP sessions.
-    fn run_bridge(listener: AppBridgeListener, receiver: mpsc::Receiver<Command>) -> Result<()> {
+    fn run_bridge(
+        listener: AppBridgeListener,
+        receiver: mpsc::Receiver<Command>,
+        #[cfg(unix)] mut wake: UnixStream,
+    ) -> Result<()> {
         let mut session: Option<Session> = None;
         let mut pending: Option<Command> = None;
 
@@ -479,6 +504,7 @@ mod runtime {
             if session.is_some() {
                 pump_socket(&mut session, &mut pending)?;
             } else {
+                #[cfg(windows)]
                 std::thread::sleep(POLL_INTERVAL);
             }
 
@@ -554,9 +580,27 @@ mod runtime {
                         continue;
                     }
                     pending = Some(command);
+                    continue;
                 }
             }
+
+            #[cfg(unix)]
+            listener.wait_for_activity(
+                session.as_ref().map(|active| &active.connection),
+                &mut wake,
+                pending.as_ref().map(|command| command.deadline),
+            )?;
         }
+    }
+
+    #[cfg(unix)]
+    fn notify_broker(wake: &UnixStream) {
+        use std::io::{ErrorKind, Write};
+        let mut wake = wake;
+        // Bytes only signal readiness. The channel owns the queued commands.
+        // A full socket already has an unread wakeup; a disconnected reader
+        // drops the channel and releases the caller waiting for a reply.
+        while matches!(wake.write(&[1]), Err(error) if error.kind() == ErrorKind::Interrupted) {}
     }
 
     fn pump_socket(session: &mut Option<Session>, pending: &mut Option<Command>) -> Result<()> {
@@ -676,9 +720,9 @@ mod runtime {
     /// session. Returning the revocation decision makes the timeout policy
     /// directly regression-testable without a real Unix socket.
     fn expire_pending(pending: &mut Option<Command>, now: Instant) -> bool {
-        if !pending
+        if pending
             .as_ref()
-            .is_some_and(|command| command.deadline <= now)
+            .is_none_or(|command| command.deadline > now)
         {
             return false;
         }

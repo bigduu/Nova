@@ -107,6 +107,61 @@ impl AppBridgeListener {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// Sleep until a CLI command arrives, the current host can make progress,
+    /// a new host connects, or an in-flight command reaches its deadline.
+    pub(crate) fn wait_for_activity(
+        &self,
+        connection: Option<&AppBridgeConnection>,
+        wake: &mut UnixStream,
+        deadline: Option<Instant>,
+    ) -> Result<()> {
+        let wire_fd = if let Some(connection) = connection {
+            if !connection.reader.buffer().is_empty() {
+                return Ok(());
+            }
+            connection.reader.get_ref().as_raw_fd()
+        } else {
+            self.listener.as_raw_fd()
+        };
+        let mut descriptors = [wire_fd, wake.as_raw_fd()].map(|fd| libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        loop {
+            let timeout = deadline.map_or(-1, |end| {
+                end.saturating_duration_since(Instant::now())
+                    .as_nanos()
+                    .div_ceil(1_000_000)
+                    .min(i32::MAX as u128) as i32
+            });
+            // SAFETY: both initialized descriptors are borrowed through the
+            // poll and their owning sockets outlive it.
+            let ready =
+                unsafe { libc::poll(descriptors.as_mut_ptr(), descriptors.len() as _, timeout) };
+            if ready < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(error).context("wait for Chrome broker activity");
+            }
+            if descriptors[1].revents & (libc::POLLIN | libc::POLLHUP) != 0 {
+                // The last sender dropping also wakes this read. The broker
+                // inspects the command channel after either data or EOF.
+                let mut notifications = [0u8; 256];
+                match wake.read(&mut notifications) {
+                    Ok(_) => {}
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(error).context("read Chrome broker wakeup"),
+                }
+            } else if descriptors[1].revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                bail!("Chrome broker wakeup failed");
+            }
+            return Ok(());
+        }
+    }
 }
 
 impl Drop for AppBridgeListener {
