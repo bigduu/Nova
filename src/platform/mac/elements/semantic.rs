@@ -6,9 +6,8 @@
 //! directly from the application root.
 
 use super::attrs::{
-    ax_actions, ax_bool, ax_description, ax_help, ax_role, ax_string, ax_subrole, ax_title,
-    ax_value_string, ax_window_id, element_rect, is_secure_field, process_is_trusted,
-    rects_intersect, CLICK_ACTIONS,
+    ax_actions, ax_bool, ax_role, ax_value_string, ax_window_id, is_secure_role,
+    process_is_trusted, rects_intersect, AttributeBatch, CLICK_ACTIONS,
 };
 use super::model::{is_actionable, AxHandle};
 use super::walk::{child_elements, CoordLift, MAX_DEPTH};
@@ -27,6 +26,21 @@ const MAX_FIELD_CHARS: usize = 4_096;
 const WEB_MATERIALIZE_BUDGET: Duration = Duration::from_secs(5);
 const WEB_MATERIALIZE_STEP: Duration = Duration::from_millis(300);
 const WEB_STABLE_PASSES: usize = 2;
+
+const SCOPE_ATTRIBUTES: &[&str] = &["AXRole", "AXHidden", "AXMinimized", "AXPosition", "AXSize"];
+// AXValue must only be read after the protected-content check.
+const NODE_ATTRIBUTES: &[&str] = &[
+    "AXSubrole",
+    "AXProtectedContent",
+    "AXTitle",
+    "AXLabel",
+    "AXDescription",
+    "AXHelp",
+    "AXEnabled",
+    "AXFocused",
+    "AXSelected",
+    "AXExpanded",
+];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct WebRichness {
@@ -209,34 +223,30 @@ impl<'a> Walk<'a> {
         }
         self.visited += 1;
 
-        let role = ax_role(element);
-        if ax_bool(element, "AXHidden") == Some(true)
-            || ax_bool(element, "AXMinimized") == Some(true)
-        {
+        let scope = AttributeBatch::read(element, SCOPE_ATTRIBUTES);
+        let role = scope.text("AXRole");
+        if scope.flag("AXHidden") == Some(true) || scope.flag("AXMinimized") == Some(true) {
             self.path.remove(&identity);
             return;
         }
 
         // A concrete non-target sibling window can be pruned without losing
         // browser content exposed directly under the application root.
-        if role == "AXWindow" {
-            if let (Some(expected), Some(actual)) =
-                (self.target.window_id, ax_window_id(element).map(u64::from))
-            {
-                if expected != actual {
-                    self.path.remove(&identity);
-                    return;
-                }
+        let window_id = if role == "AXWindow" && self.target.window_id.is_some() {
+            ax_window_id(element)
+        } else {
+            None
+        };
+        if let (Some(expected), Some(actual)) = (self.target.window_id, window_id) {
+            if expected != u64::from(actual) {
+                self.path.remove(&identity);
+                return;
             }
         }
 
         let clip = self.target.bounds.map(UiBounds::as_tuple);
         let target_window_id = self.target.window_id.and_then(|id| u32::try_from(id).ok());
-        let is_target_window = role == "AXWindow"
-            && match (target_window_id, ax_window_id(element)) {
-                (Some(expected), Some(actual)) => expected == actual,
-                _ => false,
-            };
+        let is_target_window = window_id.is_some() && window_id == target_window_id;
         let lift = match (lift, clip, is_target_window) {
             (None, Some(clip), true) => CoordLift::derive(element, clip, target_window_id),
             _ => lift,
@@ -253,9 +263,10 @@ impl<'a> Walk<'a> {
         // the independent CoreGraphics metadata anchor selected above. When
         // that anchor is unavailable, semantic actions remain usable but
         // coordinate output/fallback is deliberately omitted.
-        let rect = match (element_rect(element), anchor.as_ref(), clip) {
-            (Some(rect), Some(_), Some(_)) => Some(CoordLift::lift(lift, rect)),
-            _ => None,
+        let rect = if anchor.is_some() && clip.is_some() {
+            scope.rect().map(|rect| CoordLift::lift(lift, rect))
+        } else {
+            None
         };
         if matches!(
             (clip, rect),
@@ -283,12 +294,14 @@ impl<'a> Walk<'a> {
         // Classify secure controls before reading AXValue. This ordering is a
         // security boundary: even a value that would later be redacted must
         // never enter a temporary String.
-        let subrole = ax_subrole(element);
-        let secure = is_secure_field(element, &role, &subrole);
-        let title = clean_field(ax_title(element));
-        let explicit_label = clean_field(ax_string(element, "AXLabel"));
-        let ax_description = clean_field(ax_description(element));
-        let help = clean_field(ax_help(element));
+        let attributes = AttributeBatch::read(element, NODE_ATTRIBUTES);
+        let subrole = attributes.text("AXSubrole");
+        let secure =
+            is_secure_role(&role, &subrole) || attributes.flag("AXProtectedContent") == Some(true);
+        let title = clean_field(attributes.text("AXTitle"));
+        let explicit_label = clean_field(attributes.text("AXLabel"));
+        let ax_description = clean_field(attributes.text("AXDescription"));
+        let help = clean_field(attributes.text("AXHelp"));
         let name = if !title.is_empty() {
             title
         } else if !explicit_label.is_empty() {
@@ -323,23 +336,25 @@ impl<'a> Walk<'a> {
         if should_emit(self.options.mode, actionable, content, scrollable)
             && self.emitted.insert(identity)
         {
-            let checked = if matches!(role.as_str(), "AXCheckBox" | "AXRadioButton" | "AXSwitch") {
+            let checked = if !secure
+                && matches!(role.as_str(), "AXCheckBox" | "AXRadioButton" | "AXSwitch")
+            {
                 ax_bool(element, "AXValue")
             } else {
                 None
             };
             let node = UiNode {
-                role,
+                role: role.clone(),
                 name,
                 description,
                 value,
                 actions,
                 states: UiNodeStates {
-                    enabled: ax_bool(element, "AXEnabled"),
-                    focused: ax_bool(element, "AXFocused"),
-                    selected: ax_bool(element, "AXSelected"),
+                    enabled: attributes.flag("AXEnabled"),
+                    focused: attributes.flag("AXFocused"),
+                    selected: attributes.flag("AXSelected"),
                     checked,
-                    expanded: ax_bool(element, "AXExpanded"),
+                    expanded: attributes.flag("AXExpanded"),
                     scrollable,
                 },
                 bounds: rect.map(bounds),
@@ -364,7 +379,7 @@ impl<'a> Walk<'a> {
         }
 
         if self.partial_reason.is_none() {
-            for child in child_elements(element, &ax_role(element)) {
+            for child in child_elements(element, &role) {
                 self.recurse(&child, depth + 1, in_web, lift, anchor.clone());
                 if self.partial_reason.is_some() {
                     break;
