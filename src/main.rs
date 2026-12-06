@@ -157,6 +157,13 @@ enum Commands {
     /// Nova.app (install it separately); on Windows/Linux, serve over stdio.
     Mcp,
 
+    /// Launch the packaged Nova extension in a temporary Chromium profile (macOS).
+    #[cfg(target_os = "macos")]
+    Browser {
+        #[command(subcommand)]
+        command: nova::browser::BrowserCommand,
+    },
+
     /// Manage the current user's Google Chrome native messaging host.
     #[cfg(windows)]
     ChromeHost {
@@ -204,6 +211,10 @@ fn main() -> Result<()> {
     // argument. It is not a Nova option; ignore only that exact platform
     // marker while retaining clap's strict handling for every real CLI arg.
     let raw_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    #[cfg(target_os = "macos")]
+    if matches!(raw_args.as_slice(), [_, origin] if nova::browser::is_native_host_origin(origin)) {
+        return nova_chrome_bridge::run_native_host();
+    }
     let launch_services_args_only = raw_args
         .iter()
         .skip(1)
@@ -214,6 +225,11 @@ fn main() -> Result<()> {
             .filter(|argument| !argument.to_string_lossy().starts_with("-psn_"))
             .cloned(),
     );
+
+    #[cfg(target_os = "macos")]
+    if let Some(Commands::Browser { command }) = cli.command.as_ref() {
+        return nova::browser::run(command);
+    }
 
     // The sidecar code path does not call Nova's desktop APIs: dispatch it
     // before CoreGraphics, UI Automation, or permission diagnostics. This

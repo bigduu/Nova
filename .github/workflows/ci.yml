@@ -121,6 +121,26 @@ jobs:
       - name: Test
         run: cargo test --verbose
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test bundled Chromium extension installation
+        shell: bash
+        run: |
+          browser_test_dir="$(mktemp -d "${RUNNER_TEMP}/nova-chromium.XXXXXX")"
+          trap 'rm -rf "$browser_test_dir"' EXIT
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            -o "$browser_test_dir/chrome.zip" \
+            https://storage.googleapis.com/chrome-for-testing-public/154.0.8037.92/mac-arm64/chrome-mac-arm64.zip
+          (
+            cd "$browser_test_dir"
+            echo 'b62e904b6571c5ff5108ed7812cf93ac6d1c4027f10ae47ac34d8e229ed88001  chrome.zip' | shasum -a 256 -c -
+            ditto -x -k chrome.zip .
+          )
+          NOVA_TEST_CHROMIUM="$browser_test_dir/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" \
+            node chrome/fixtures/managed-browser.mjs
+
       - name: Test real macOS native peer and process identity
         env:
           NOVA_TEST_CHROME_HOST: ${{ github.workspace }}/chrome/native-host/target/debug/nova-chrome-host
