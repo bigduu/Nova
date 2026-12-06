@@ -250,26 +250,31 @@ impl StreamCapturer {
 
     /// Capture the main display via the live stream. Returns the freshest frame.
     pub fn capture_display(&mut self) -> Result<RawCapture, String> {
-        let resolved = resolve_display()?;
-        self.capture_resolved(resolved)
+        self.capture_target(resolve_display)
     }
 
     /// Capture a single on-screen window (matched like the one-shot path) via the
     /// live stream.
     pub fn capture_window(&mut self, query: &str) -> Result<RawCapture, String> {
-        let resolved = resolve_window(query)?;
-        self.capture_resolved(resolved)
+        self.capture_target(|| resolve_window(query))
     }
 
     /// Capture a sub-rectangle of the display (zoom) via the live stream, using a
     /// source rect on the display filter — native-resolution crop, no separate
     /// one-shot path.
     pub fn capture_region(&mut self, rect: (f64, f64, f64, f64)) -> Result<RawCapture, String> {
-        let resolved = resolve_region(rect)?;
-        self.capture_resolved(resolved)
+        self.capture_target(|| resolve_region(rect))
     }
 
-    fn capture_resolved(&mut self, r: Resolved) -> Result<RawCapture, String> {
+    fn capture_target(
+        &mut self,
+        resolve: impl FnOnce() -> Result<Resolved, String>,
+    ) -> Result<RawCapture, String> {
+        // Target resolution can run while ScreenCaptureKit delivers a frame.
+        // Count both that frame and the time spent resolving towards freshness.
+        let request_seq = self.seq.load(Ordering::Acquire);
+        let fresh_until = Instant::now() + FRESH_FRAME_GRACE;
+        let r = resolve()?;
         let exclusions_changed =
             self.stream.is_some() && self.excluded_window_ids != r.excluded_window_ids;
         // Drain any pending screen-lock/unlock notification onto this thread's run
@@ -352,12 +357,12 @@ impl StreamCapturer {
             }
             None
         } else {
-            Some(self.seq.load(Ordering::Acquire))
+            Some(request_seq)
         };
         self.target = Some(r.target);
         self.excluded_window_ids = r.excluded_window_ids;
 
-        let rgb = match self.wait_for_frame(base) {
+        let rgb = match self.wait_for_frame(base, fresh_until) {
             Ok(rgb) => rgb,
             Err(e) => {
                 // Self-heal: drop the (apparently stalled) stream so the NEXT
@@ -454,28 +459,24 @@ impl StreamCapturer {
         Ok(())
     }
 
-    /// Block until a frame with `seq > base` is available, or time out. Polls a
-    /// shared slot (never blocks on replayd), so a stream that stalls fails fast
-    /// instead of hanging — the caller can then fall back / recover.
     /// Return a frame from the latest-frame slot.
     ///
     /// - `base = None` (cold start / retarget): wait until ANY frame is present —
     ///   the first frame of the new target — up to [`FRAME_WAIT_TIMEOUT`].
-    /// - `base = Some(seq)` (same target): prefer a frame newer than `seq` if one
-    ///   arrives within a short grace (catches a just-happened on-screen change),
-    ///   otherwise return the existing latest frame (the screen is static — SCK
-    ///   only emits on change, so the latest IS current). Never stalls when a
-    ///   frame already exists; only errors if no frame is available at all.
-    fn wait_for_frame(&self, base: Option<u64>) -> Result<image::RgbImage, String> {
-        let start = Instant::now();
-        let deadline = start + FRAME_WAIT_TIMEOUT;
+    /// - `base = Some(seq)` (same target): prefer a frame published since the
+    ///   request began, then accept the latest cached frame at `fresh_until`.
+    fn wait_for_frame(
+        &self,
+        base: Option<u64>,
+        fresh_until: Instant,
+    ) -> Result<image::RgbImage, String> {
+        let deadline = Instant::now() + FRAME_WAIT_TIMEOUT;
         loop {
-            if let Some(rgb) =
-                available_frame(&self.latest, base, start.elapsed() >= FRESH_FRAME_GRACE)
-            {
+            let now = Instant::now();
+            if let Some(rgb) = available_frame(&self.latest, base, now >= fresh_until) {
                 return Ok(rgb);
             }
-            if Instant::now() >= deadline {
+            if now >= deadline {
                 return Err(format!(
                     "stream produced no frame within {FRAME_WAIT_TIMEOUT:?}"
                 ));
@@ -484,7 +485,7 @@ impl StreamCapturer {
             // frame delivery is scheduled on the run loop; in a plain CLI (no app
             // run loop) the output handler never fires unless it is serviced.
             // Doubles as the poll interval.
-            pump_run_loop(0.02);
+            pump_run_loop(FRAME_POLL_INTERVAL.as_secs_f64());
         }
     }
 }
@@ -616,10 +617,11 @@ const STREAM_FPS: u32 = 10;
 /// the server's per-attempt capture timeout so a stall still leaves room to
 /// recover within that window.
 const FRAME_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
-/// On a same-target capture, how long to wait for an even-fresher frame before
-/// accepting the current latest. Long enough to catch a just-rendered change,
-/// short enough to stay snappy when the screen is static.
-const FRESH_FRAME_GRACE: Duration = Duration::from_millis(350);
+const FRAME_POLL_INTERVAL: Duration = Duration::from_millis(20);
+/// Give the stream one configured frame period plus delivery and polling slack
+/// to show a just-rendered change. A static target can reuse its existing frame.
+const FRESH_FRAME_GRACE: Duration = Duration::from_millis(1000 / STREAM_FPS as u64)
+    .saturating_add(FRAME_POLL_INTERVAL.saturating_mul(2));
 /// Stop the warm stream after this much idle time. Long enough that an agent
 /// taking screenshots in a loop never pays a cold start; short enough that nova
 /// doesn't sit on a replayd session (and the capture indicator) for hours.
@@ -880,7 +882,7 @@ mod tests {
             delegate_dead.store(true, Ordering::Release);
         });
         ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        // Same helper installed by capture_resolved after stopping a stream
+        // Same helper installed by capture_target after stopping a stream
         // whose exclusion IDs changed. No SCStream or desktop is constructed.
         replace_callback_state(&mut latest, &mut seq, &mut dead);
         release_tx.send(()).unwrap();
