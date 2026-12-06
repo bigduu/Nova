@@ -232,12 +232,34 @@ const CAPTURE_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(150
 const OCR_MAX_CONCURRENT: usize = 2;
 const OCR_QUEUE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const OCR_ENCODE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const DEFAULT_OCR_LANGUAGES: [&str; 2] = ["zh-Hans", "en-US"];
 
 fn ocr_gate() -> std::sync::Arc<tokio::sync::Semaphore> {
     static GATE: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
         std::sync::OnceLock::new();
     GATE.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(OCR_MAX_CONCURRENT)))
         .clone()
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn start_ocr_warmup() {
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| {
+        // Reserve at most one OCR slot. A detached thread lets the transport
+        // start immediately and avoids waiting for prewarm on Tokio shutdown.
+        let Ok(permit) = ocr_gate().try_acquire_owned() else {
+            return;
+        };
+        if let Err(error) = std::thread::Builder::new()
+            .name("nova-vision-warmup".into())
+            .spawn(move || {
+                let _permit = permit;
+                crate::platform::mac::ocr::warm_default_models(&DEFAULT_OCR_LANGUAGES);
+            })
+        {
+            tracing::debug!(%error, "Could not start Vision OCR warmup");
+        }
+    });
 }
 
 fn ocr_run_timeout(mode: crate::platform::OcrMode) -> std::time::Duration {
@@ -2144,7 +2166,7 @@ pub struct AxActivateParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OcrModeParam {
-    /// Fast first; retry accurately only for empty/low-confidence Vision output.
+    /// Uses Accurate for languages outside Vision Fast's coverage or if Fast yields weak output.
     Auto,
     /// Lowest latency, potentially lower recognition quality.
     Fast,
@@ -2185,10 +2207,9 @@ pub struct OcrParams {
     /// Omitted, defaults to Simplified Chinese + English.
     #[serde(default)]
     pub languages: Option<Vec<String>>,
-    /// Recognition latency/quality policy. `auto` (default) starts with the
-    /// fast Apple Vision recognizer and falls back to accurate only for empty
-    /// or low-confidence output. On engines without a native mode knob the
-    /// setting preserves that engine's normal behavior.
+    /// Recognition latency/quality policy. `auto` (default) uses Accurate for
+    /// languages outside Vision Fast's coverage or for empty or low-confidence
+    /// Fast output. Engines without modes preserve their normal behavior.
     #[serde(default)]
     pub mode: Option<OcrModeParam>,
     /// Optional strict region of interest in the CURRENT image's pixel space.
@@ -2432,8 +2453,8 @@ impl NovaServer {
                        canvas, games, image-rendered or custom-drawn views — or to grab a lot of \
                        text at once without parsing a screenshot. For native/web UI with an \
                        Accessibility/UIA tree, ax_read + ax_activate is still more precise. \
-                       mode=auto (default) tries fast recognition first and only falls back to \
-                       accurate for empty/low-confidence output; mode=fast minimizes latency and \
+                       mode=auto (default) uses accurate for languages outside Vision fast's \
+                       coverage or for empty/low-confidence fast output. mode=fast minimizes latency and \
                        mode=accurate forces maximum quality. roi={x,y,width,height} scopes OCR in \
                        the CURRENT image's pixels: the rectangle is strictly validated, mapped to \
                        the desktop, and re-captured through the native region path (never cropped \
@@ -2486,10 +2507,12 @@ impl NovaServer {
         let encoded_view = encoded.view;
         let encoded_target_pid = encoded.target_pid;
         let (jpeg, w, h) = (encoded.jpeg, encoded.width, encoded.height);
-        let languages = p
-            .languages
-            .clone()
-            .unwrap_or_else(|| vec!["zh-Hans".to_string(), "en-US".to_string()]);
+        let languages = p.languages.unwrap_or_else(|| {
+            DEFAULT_OCR_LANGUAGES
+                .iter()
+                .map(|lang| (*lang).into())
+                .collect()
+        });
         let mode: crate::platform::OcrMode = p.mode.unwrap_or(OcrModeParam::Auto).into();
 
         // Bound admission as well as execution. Most importantly, move the
@@ -3282,6 +3305,8 @@ pub async fn run_stdio_with_chrome(bridge: nova_chrome_bridge::ChromeBridge) -> 
 
 async fn run_stdio_with_server(server: NovaServer) -> Result<()> {
     tracing::info!("Starting Nova MCP server on stdio...");
+    #[cfg(target_os = "macos")]
+    start_ocr_warmup();
 
     // `serve` only completes the initialize handshake and returns a running
     // service handle; the serve loop lives on that handle. Dropping it cancels
@@ -3364,6 +3389,8 @@ pub async fn run_http(addr: &str) -> Result<()> {
         .parse()
         .with_context(|| format!("invalid address: {addr}"))?;
     let listener = TcpListener::bind(addr).await?;
+    #[cfg(target_os = "macos")]
+    start_ocr_warmup();
     axum::serve(listener, app).await?;
 
     Ok(())
