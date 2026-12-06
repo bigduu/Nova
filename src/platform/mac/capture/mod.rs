@@ -25,6 +25,7 @@ pub mod broker;
 mod frame;
 mod run_loop;
 pub mod stream;
+mod window;
 
 /// Force CoreGraphics / the window-server connection to initialize once, before
 /// any ScreenCaptureKit call.
