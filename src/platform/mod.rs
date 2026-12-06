@@ -78,6 +78,13 @@ pub struct OcrLine {
     pub center: (f64, f64),
 }
 
+/// Recognition output with the engine's reuse decision for identical input.
+pub struct OcrCaptureResult {
+    pub lines: Vec<OcrLine>,
+    /// A complete result that can be reused with the same pixels and options.
+    pub reusable: bool,
+}
+
 /// Speed/quality policy for OCR engines that expose such a tradeoff.
 ///
 /// Apple Vision has distinct fast and accurate recognizers. Other platform
@@ -86,8 +93,7 @@ pub struct OcrLine {
 /// common path without leaking Vision framework types across this boundary.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OcrMode {
-    /// Try the fast recognizer first and retry accurately only when the fast
-    /// result is empty or low-confidence.
+    /// Select the recognizer using language coverage and result quality.
     #[default]
     Auto,
     /// Prioritize latency over recognition quality.
@@ -609,6 +615,23 @@ pub trait OcrEngine: Send + Sync {
         _mode: OcrMode,
     ) -> Result<Vec<OcrLine>, String> {
         self.recognize(image, img_w, img_h, languages)
+    }
+
+    /// Recognize a capture and report whether its result can be reused. An
+    /// engine can opt in when it can identify complete, non-transient output.
+    fn recognize_capture(
+        &self,
+        image: &[u8],
+        img_w: u32,
+        img_h: u32,
+        languages: &[&str],
+        mode: OcrMode,
+    ) -> Result<OcrCaptureResult, String> {
+        self.recognize_with_mode(image, img_w, img_h, languages, mode)
+            .map(|lines| OcrCaptureResult {
+                lines,
+                reusable: false,
+            })
     }
 }
 
