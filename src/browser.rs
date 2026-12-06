@@ -5,13 +5,14 @@ use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::{Child, Command};
 use tokio::signal::unix::{signal, SignalKind};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout, Instant};
 
 const NATIVE_HOST: &str = "com.zenith.nova.chrome";
 // This public key gives packaged launches a stable Chrome extension ID.
@@ -202,16 +203,36 @@ async fn open(executable: &Path, nova_binary: &Path) -> Result<()> {
         _ = terminate.recv() => None,
         _ = hangup.recv() => None,
     };
-    if let Some(status) = exit {
-        if !status.success() {
-            bail!("Chromium exited with {status}");
-        }
-    } else {
+    if exit.is_none() {
         stop_browser(&mut child).await?;
     }
-    profile
-        .close()
-        .context("remove the temporary Chromium profile")
+    remove_profile(profile.path()).await?;
+    if let Some(status) = exit.filter(|status| !status.success()) {
+        bail!("Chromium exited with {status}");
+    }
+    Ok(())
+}
+
+async fn remove_profile(profile: &Path) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match fs::remove_dir_all(profile) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            // Chromium helpers can finish writing after the browser process
+            // exits. Give just those concurrent writes time to settle.
+            Err(error)
+                if error.kind() == ErrorKind::DirectoryNotEmpty && Instant::now() < deadline =>
+            {
+                sleep(Duration::from_millis(50)).await;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("remove temporary Chromium profile {}", profile.display())
+                });
+            }
+        }
+    }
 }
 
 async fn stop_browser(child: &mut Child) -> Result<()> {
