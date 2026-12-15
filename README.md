@@ -33,6 +33,37 @@ macOS/Windows desktop control or model reasoning. The reproduction notes explain
 the `--npx` adapter and isolated browser.
 
 
+## Nova Agent on macOS and Windows (source preview)
+
+Use `nova agent --list-tools` to inspect the local semantic controls and Bamboo's
+published MCP tools. Listing requires a running Bamboo host and skips inference.
+For example, with a calendar service connected to Bamboo, try
+
+```sh
+nova agent "What meetings do I have tomorrow?"
+nova agent --execute "明天的第一场会议在哪里？"
+nova agent --mcp-server calendar --execute "List tomorrow's meetings"
+```
+
+Replace `calendar` with the server ID shown by the listing. The filter excludes
+all other tools, including local controls. Select an admitted DeepSeek V4.1 Flash model in Bamboo Vision, or use
+`--model` to require another exact catalog ID. Planning sends the task, local time, platform and
+tool definitions to the model. The default preview stops at the first proposal.
+With `--execute`, review each tool and its arguments before typing `yes`.
+This authorizes both execution and returning the result to the model. Window
+titles, calendar data and other private content may be included. Only connect
+trusted servers. MCP tools can change data. Press Return to decline.
+Agent stops on MCP image results. Check the tool before retrying, since
+the approved action may already have run.
+
+The agent refreshes the catalog between calls. A local activation requires a
+fresh semantic read and another read of the same window before completion.
+The default limit is six calls. A timeout can leave an action in flight.
+Check the target before retrying. Calendar and weather data depend on an
+authorized tool or accessible desktop content. Use the matching Bamboo source
+build for direct loopback MCP execution. An older host may list a tool and
+return HTTP 404 on execution.
+
 ## Install
 
 | Platform | Published v0.3.0 |
