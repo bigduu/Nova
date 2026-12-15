@@ -123,23 +123,37 @@ class Tests(unittest.TestCase):
         mock = r'''
             npm() {
                 if [[ "$1" == publish ]]; then
-                    echo "$*" > invocation
+                    echo "$*" >> invocation
                 elif [[ "$3" == dist-tags.latest ]]; then
                     echo 0.3.9
+                elif (( SECONDS < TAG_AT )); then
+                    echo '{"latest":"0.3.9"}'
                 else
                     echo "$TAGS"
                 fi
             }
-            curl() { cp plugin.tgz published.tgz; }
-            sleep() { exit 1; }
+            curl() {
+                (( SECONDS >= TARBALL_AT )) || return 22
+                echo download >> downloads
+                if [[ "$BAD_SHA" == yes ]]; then
+                    echo tampered > published.tgz
+                else
+                    cp plugin.tgz published.tgz
+                fi
+            }
+            sleep() { SECONDS=$((SECONDS + $1)); }
         '''
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, 'plugin.tgz').write_bytes(b'test')
             invocation = Path(tmp, 'invocation')
 
-            def run(operation, version, latest):
+            downloads = Path(tmp, 'downloads')
+
+            def run(operation, version, latest, tarball_at=0, tag_at=0, bad_sha='no'):
                 invocation.unlink(missing_ok=True)
+                downloads.unlink(missing_ok=True)
                 env = dict(PATH=os.environ["PATH"], OPERATION=operation, VERSION=version, NPM_CONFIG_REGISTRY='offline',
+                           TARBALL_AT=str(tarball_at), TAG_AT=str(tag_at), BAD_SHA=bad_sha,
                            EXPECTED=hashlib.sha256(b'test').hexdigest(),
                            TAGS=json.dumps({'latest': latest, 'oidc-check': '0.3.1-oidc.0'}))
                 return subprocess.run(['bash', '-c', mock + script], cwd=tmp, env=env,
@@ -148,11 +162,17 @@ class Tests(unittest.TestCase):
             for old in ['0.3.8', '0.3.9', '0.4.0-beta']:
                 self.assertNotEqual(run('publish', old, old), 0)
                 self.assertFalse(invocation.exists())
-            self.assertEqual(run('publish', '0.3.10', '0.3.10'), 0)
+            # Simulate six minutes of CDN 404s followed by two minutes of stale tags.
+            self.assertEqual(run('publish', '0.3.10', '0.3.10', tarball_at=360, tag_at=480), 0)
+            self.assertEqual(len(invocation.read_text().splitlines()), 1)
+            self.assertEqual(downloads.read_text().splitlines(), ['download'])
             self.assertIn('--provenance --tag latest', invocation.read_text())
             self.assertEqual(run('activate', '0.3.1-oidc.0', '0.3.9'), 0)
             self.assertIn('--provenance --tag oidc-check', invocation.read_text())
             self.assertNotEqual(run('activate', '0.3.1-oidc.0', '0.3.1-oidc.0'), 0)
+            for case in [dict(tarball_at=600), dict(tarball_at=360, tag_at=600), dict(bad_sha='yes')]:
+                self.assertNotEqual(run('publish', '0.3.10', '0.3.10', **case), 0)
+                self.assertEqual(len(invocation.read_text().splitlines()), 1)
 
 
 if __name__ == '__main__':
