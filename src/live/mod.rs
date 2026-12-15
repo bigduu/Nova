@@ -264,7 +264,7 @@ impl Options {
     fn shared_port(&self) -> Result<Option<u16>> {
         self.resolve_shared_port(
             std::env::var_os("BAMBOO_MINILM_PORT").as_deref(),
-            std::env::var_os("BAMBOO_MINILM_KEY").is_some(),
+            crate::MINILM_KEY.get().is_some(),
         )
     }
 

@@ -45,7 +45,15 @@ def run(folder, nova, demo, bamboo, jiandu, *, measure=None):
         (pack / name).symlink_to((Path.home() / ".bamboo/models/minilm-zh-en-v1" / name).resolve(strict=True))
     key = secrets.token_hex(32)
     env = dict(PATH=os.environ["PATH"], HOME=str(host), BAMBOO_MINILM_KEY=key, RUST_LOG="info")
-    clients = dict(env, HOME=str(client), BAMBOO_MINILM_PORT=port, NOVA_CAPTURE_BIN=str(nova),
+    capture = client / "capture"
+    capture.write_text("""#!/bin/sh
+test -z "${BAMBOO_MINILM_KEY+x}" || exit 2
+touch "$HOME/capture-checked"
+exec "$NOVA_TEST_BINARY" "$@"
+""")
+    capture.chmod(0o700)
+    clients = dict(env, HOME=str(client), BAMBOO_MINILM_PORT=port, NOVA_CAPTURE_BIN=str(capture),
+                   NOVA_TEST_BINARY=str(nova),
                    NOVA_CAPTURE_SOCK=str(folder / "demo.sock"), NOVA_DAEMON_IDLE_EXIT_SECS="5")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     url = f"http://127.0.0.1:{port}/api/v1/local/minilm"
@@ -62,11 +70,13 @@ def run(folder, nova, demo, bamboo, jiandu, *, measure=None):
         except urllib.error.HTTPError as err:
             return err.code
 
-    def preview(ocr=False, error=None):
+    def preview(ocr=False, error=None, local=False):
         start = time.monotonic()
         cmd = [nova, "live", "--window", title, "--match"]
         if ocr:
             cmd.extend(["--shared", "--port", port])
+        if local:
+            cmd.append("--local-only")
         result = subprocess.run(cmd + (["--ocr"] if ocr else []) + ["安排会议"],
                                 env=clients, cwd=client, capture_output=True, text=True, timeout=20)
         if error:
@@ -244,6 +254,7 @@ def run(folder, nova, demo, bamboo, jiandu, *, measure=None):
                 j = pool.submit(recall)
                 print("Concurrent Nova preview / Jiandu replace and query (ms)", preview(), j.result())
         print("Nova OCR preview (ms)", preview(ocr=True))
+        assert (client / "capture-checked").exists(), "capture child did not check its environment"
         assert post("hello " * 90, truncate=True) == 200
         assert post("hello " * 90) != 200
         print("Bamboo RSS before / after (MiB)", before, resident_mib(server.pid))
@@ -255,7 +266,8 @@ def run(folder, nova, demo, bamboo, jiandu, *, measure=None):
         expose_client_pack()
         preview(error="MiniLM unavailable")
         recall(offline=True)
-        print("One encoder load, offline refusal and lexical fallback verified.")
+        preview(local=True)
+        print("One encoder load, offline refusal, lexical fallback and explicit standalone verified.")
     finally:
         stop(server)
         if app:

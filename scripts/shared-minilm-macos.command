@@ -67,10 +67,12 @@ if [[ "$ready" != true ]]; then
     exit 1
 fi
 
-# Warm the shared server with one disposable index. No durable store is opened.
+# Warm with no client-side assets. An older Jiandu that ignores the session
+# must not report success by loading a private copy from the user's home.
+mkdir "$session_home/client" || exit 1
 minilm_demo() {
     printf '%s\n' '{"action":"replace","semantic":true,"sources":[{"id":"train","steps":[{"text":"The train leaves the station at noon."}]}]}' \
-        '{"action":"query","query":"火车几点离站？","limit":1,"chars":200}' | jiandu passages
+        '{"action":"query","query":"火车几点离站？","limit":1,"chars":200}' | HOME="$session_home/client" jiandu passages
 }
 if ! minilm_demo | grep '"semantic":true' >/dev/null; then
     echo 'The shared MiniLM pack failed verification or Jiandu lacks local-semantic.' >&2

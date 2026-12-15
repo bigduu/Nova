@@ -20,8 +20,10 @@ struct Response {
 
 impl Client {
     pub(super) fn connect(port: u16) -> Result<Self> {
-        let key =
-            std::env::var("BAMBOO_MINILM_KEY").context("missing Bamboo MiniLM session key")?;
+        let key = crate::MINILM_KEY
+            .get()
+            .and_then(|key| key.to_str())
+            .context("missing Bamboo MiniLM session key")?;
         ensure!(
             port > 0 && key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()),
             "invalid Bamboo MiniLM configuration"
@@ -36,7 +38,7 @@ impl Client {
         Ok(Self {
             agent,
             endpoint,
-            key,
+            key: key.to_owned(),
         })
     }
     pub(super) fn encode(&self, texts: &[&str]) -> Result<Vec<[f32; DIM]>> {
