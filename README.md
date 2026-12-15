@@ -20,8 +20,7 @@ Windows.
 - **Accessibility-first control (v0.3.0):** AX-first `ax_read` / `ax_activate`
   that reject stale snapshots, a 64-step `batch_actions` limit with structured
   failure reports, the Nova.app permission owner (development preview) and an
-  optional Chrome DevTools sidecar. Latest release: **v0.3.0** —
-  [Releases](https://github.com/bigduu/Nova/releases/tag/v0.3.0).
+  optional Chrome DevTools sidecar. [Latest release](https://github.com/bigduu/Nova/releases/latest).
 
 <p align="center"><img src="docs/demos/browser-checklist.gif" alt="Nova uses real browser MCP actions to check two demo items and prepare a review." width="720"></p>
 
@@ -33,7 +32,7 @@ macOS/Windows desktop control or model reasoning. The reproduction notes explain
 the `--npx` adapter and isolated browser.
 
 
-## Nova Agent on macOS and Windows (source preview)
+## Nova Agent on macOS and Windows (v0.3.2 preview)
 
 Use `nova agent --list-tools` to inspect the local semantic controls and Bamboo's
 published MCP tools. Listing requires a running Bamboo host and skips inference.
@@ -64,7 +63,7 @@ authorized tool or accessible desktop content. Use the matching Bamboo source
 build for direct loopback MCP execution. An older host may list a tool and
 return HTTP 404 on execution.
 
-## Nova Live on macOS and Windows (source preview)
+## Nova Live on macOS and Windows (v0.3.2 preview)
 
 With `--window`, Live selects a route automatically. Omit `--execute` for preview.
 
@@ -263,12 +262,12 @@ confirmation, input and status verification. Set `BAMBOO_PORT` for a custom port
 
 ## Install
 
-| Platform | Published v0.3.0 |
+| Platform | Install source |
 | --- | --- |
 | macOS 14+ (Homebrew) | `brew install bigduu/tap/nova` |
-| macOS 14+ (manual) | `nova-v0.3.0-universal-apple-darwin.tar.gz` from [Releases](https://github.com/bigduu/Nova/releases/tag/v0.3.0) |
-| Windows x86_64 | `nova-v0.3.0-x86_64-pc-windows-msvc.zip` |
-| Windows ARM64 | `nova-v0.3.0-aarch64-pc-windows-msvc.zip` |
+| macOS 14+ (manual) | `nova-v<version>-universal-apple-darwin.tar.gz` from [Releases](https://github.com/bigduu/Nova/releases/latest) |
+| Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
+| Windows ARM64 | `nova-v<version>-aarch64-pc-windows-msvc.zip` |
 | Linux | Desktop control is not supported (headless protocol checks only) |
 
 **Homebrew (macOS):**
@@ -285,9 +284,9 @@ below: usually `/opt/homebrew/bin/nova` on Apple Silicon and
 `/usr/local/bin/nova` on Intel Macs.
 
 **npm (macOS and Windows):** Homebrew stays the recommended macOS install.
-`@bigduu/nova` (package version 0.3.1) is a Node launcher that downloads the
-matching [v0.3.1](https://github.com/bigduu/Nova/releases/tag/v0.3.1) GitHub
-Release binary: universal macOS, or Windows x64 / ARM64. It does not install a
+`@bigduu/nova` is a Node launcher that downloads the GitHub Release binary
+matching its package version and the host platform. It supports universal
+macOS and Windows x64 / ARM64. It does not install a
 Linux desktop binary. The MCP Registry name is `io.github.bigduu/nova`.
 
 ```sh
@@ -359,7 +358,8 @@ unrelated project. The npm package is `@bigduu/nova` (see above).
 | Path | What you get |
 | --- | --- |
 | [Published v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0) (Homebrew and release archives) | Screenshots, `zoom_region`, OCR, numbered marks with `click_mark`, mouse/keyboard input, AX/UIA actions including `ax_read` / `read_ui` / `ax_activate`, `inspect_app`, managed `nova mcp`, Nova.app development preview, optional Chrome DevTools sidecar, consent-based [Chrome bridge](chrome/README.md), windows/apps, clipboard, `batch_actions` (64-step limit + structured failure), `wait`. |
-| `master` (tip of development) | Whatever lands after v0.3.0 — build from source for unreleased work. |
+| [v0.3.2](https://github.com/bigduu/Nova/releases/tag/v0.3.2) | Adds `nova live` and `nova agent`. Shared semantic matching requires a compatible Bamboo host and a separate MiniLM pack. |
+| `master` (tip of development) | Build from source for unreleased work. |
 
 Nova.app remains a **development preview** (ad-hoc signed, not notarized). Menu-bar status and virtual cursor are labelled **Preview** pending live-device acceptance ([#34](https://github.com/bigduu/Nova/issues/34), [#70](https://github.com/bigduu/Nova/issues/70)).
 
@@ -773,19 +773,15 @@ which requires a universal binary and the matching Cargo version as arguments.
 > The existing universal CLI `.tar.gz` remains the supported artifact consumed
 > by Homebrew and Bamboo; the app `.zip` does not replace it.
 
-#### Initial app setup and explicit local signing (0.3.1 source)
+#### Initial app setup and explicit local signing
 
-The current source adds `nova app status` and an explicit initial installer:
+Use the app archive and connector from the same release.
 
 ```sh
 nova app status
-nova app install --archive /absolute/path/to/nova-v0.3.1-universal-apple-darwin-development-app.zip \
+nova app install --archive /absolute/path/to/nova-v0.3.2-universal-apple-darwin-development-app.zip \
   --sha256 <64-hex-digits-from-a-trusted-release-or-catalogue>
 ```
-
-These commands are **not included in the already published v0.3.0 connector**.
-Build this source or use the matching 0.3.1 release when published; installing
-the existing v0.3.0 Bamboo plugin does not invoke setup or install Nova.app.
 
 Both commands print one JSON report with `state`, `success`, `message`, and
 `next_action`; valid apps also report their path, version, signing type,
@@ -1165,8 +1161,7 @@ Run the hermetic release checks before tagging:
 scripts/test-release-workflow.sh
 ```
 
-The published release is **v0.3.0**. When cutting the next release, make sure the tag matches the
-manifest version. Release tags must be protected from force updates;
+The release tag must match the manifest version. Release tags must be protected from force updates;
 the workflow also serializes runs by tag and re-verifies the tag before its first
 upload. The Nova.app asset must remain labeled
 **DEVELOPMENT ONLY** until all production distribution gates are complete:
