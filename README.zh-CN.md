@@ -27,6 +27,180 @@
 真实的 MCP 调用）。它在 Linux 上录制，因此不代表 macOS/Windows 原生桌面操作，不包含模型
 推理，也不是发布版二进制。复现说明里解释了 `--npx` 适配器和隔离浏览器的用法。
 
+## Nova Agent（macOS 和 Windows 源码预览）
+
+运行 `nova agent --list-tools` 查看本机语义操作和 Bamboo 已发布的 MCP 工具。
+列出工具需要启动 Bamboo，无需调用模型。接入日历服务后可以尝试以下指令。
+
+```sh
+nova agent "明天有哪些会议？"
+nova agent --execute "明天第一场会议在哪儿？"
+nova agent --mcp-server calendar --execute "List tomorrow's meetings"
+```
+
+把 `calendar` 换成列表里的服务 ID。指定服务后只使用该服务的工具，本机操作也会排除。
+模型配置与 Live 共用。规划会把目标、本机时间、平台和工具定义发给模型，默认只预览第一步。
+加 `--execute` 后，每次输入 `yes` 都会授权执行该步并向模型回传结果，直接回车可拒绝。
+窗口标题、日程等内容可能包含隐私。只接入可信服务，部分 MCP 工具能修改数据。
+
+每步后都会刷新工具列表。激活本机控件前需读取窗口，完成前需重新读取同一个窗口。
+默认最多调用 6 次。超时后操作可能还在进行，重试前请先检查目标状态。
+日程和天气取决于已授权的工具或可读的桌面内容。请配套使用支持本机 MCP 调用的
+Bamboo 源码版本，旧版本可能列得出工具，执行时返回 HTTP 404。
+
+## Nova Live（macOS 和 Windows 源码预览）
+
+指定 `--window` 时，Live 默认按以下顺序选择操作方式。省略 `--execute` 只预览。
+
+1. **本地匹配**。完整指令如 `点击“开始”` 或 `click Start Demo` 命中唯一可用按钮时，
+   直接在本机规划。预览无需截图。执行前后仍核对窗口和控件，每次输入都需确认。
+2. **文本规划**。需要语义理解时，Bamboo 收到任务、步骤上限和最多 48 个可用按钮名。
+   模型按编号跨语言选择按钮，文本请求不含截图或输入框内容。按钮名本身可能包含隐私。
+   执行模式会在等待文本响应时同步在本机截取确认前的画面。
+3. **视觉规划**。没有可用按钮名、模型明确需要看图，或本地无法核验指定状态时，
+   可发送所选窗口的截图。模型拒绝、无效响应或用户取消都会停止。不会自动重试点击。
+
+明确需要根据位置或画面操作时，可加 `--vision`。本地匹配未命中后，Nova 跳过文本请求，
+并行查找模型和截取窗口，可节省一次模型往返。预览也可能上传窗口图，执行时仍会在确认后重新核对。
+
+如需保证任务和截图都不离开本机，请加 `--local-only`。使用企业工具查日程等任务请用 `nova agent`。
+
+省略 `--window` 时，Nova 只发送任务文字。模型可提出一次公开网页搜索、询问缺失信息或停止。
+确认前请核对搜索引擎和关键词。已有确切关键词时，可加 `--search` 跳过模型。
+
+可以在指令里点名百度、必应或 Google，也可以用 `--engine` 指定。
+两处选择冲突时会停止。用环境变量 `NOVA_SEARCH_ENGINE` 设置默认引擎，
+可选 `baidu`、`bing` 或 `google`。没有偏好时，系统地区为中国大陆（CN）
+默认用百度，其他地区默认用 Google。Nova 不查询 IP 位置，搜索失败也不会自动换引擎。
+
+```sh
+nova live '帮我查查最近有什么 AI 新闻'
+nova live 'Could you look up the latest AI news for me?'
+nova live --execute '帮我搜一下 Rust 编程语言'
+nova live --engine bing --search --execute 'Rust 编程语言'
+NOVA_SEARCH_ENGINE=baidu nova live '帮我查一下上海今天的天气'
+```
+
+Windows 确认搜索后，用默认浏览器打开编码后的 HTTPS 搜索地址，可能留下浏览历史。
+Nova 只报告地址已交给浏览器。可用 `--engine bing` 指定必应。
+
+macOS 执行搜索需要在“应用程序”目录安装 Google Chrome，并授予终端辅助功能权限。
+输入 `yes` 后，Nova 用临时配置打开 Chrome，填写所选引擎的搜索框，核对文字后回车。
+它会核验查询词并检查结果链接中的标题，留在搜索结果页供你阅读。
+查看完按 Ctrl-C 关闭临时浏览器。省略 `--execute` 不会打开浏览器，也不会向
+搜索引擎发送查询。网络问题、同意页面和网页结构变化都可能中断执行。
+如果天气查询提示缺少城市，请补充城市后重新运行。公开搜索不能读取个人日历或安排会议。
+
+指定 `--window` 后，操作限于选中的窗口。指令和界面可以使用不同语言。
+请使用唯一的可见窗口标题。macOS 需要给终端授予录屏和辅助功能权限。
+Windows 使用 Windows Graphics Capture 截取窗口，通过 UI Automation 点击和滚动。
+请保持窗口可见且未被遮挡。文字只能写入已聚焦、可写、为空的非密码编辑框。
+无法核对目标或控件不支持所需操作时会停止，不会改用全局输入。
+构建调试版后，可在 PowerShell 运行 `.\scripts\test-live-windows.ps1`，
+在临时窗口测试预览、确认点击和结果回读。
+执行时，每次操作前都需要在终端输入 `yes`。
+
+```sh
+nova live --window "Demo" 'デモを開始してください'
+nova live --window "演示" --vision '点击画面底部中间的大按钮'
+nova live --window "演示" --execute --expect "已完成" '点击“开始”'
+nova live --window "演示" --local-only --execute --expect "已完成" '点击“开始”，然后点击“完成”'
+```
+
+### 离线查找单个目标
+
+```sh
+nova live --window "Demo" --match '安排会议'
+nova live --window "Demo" --ocr 'Create Meeting'
+nova live --window "Demo" --ocr --match '安排会议'
+```
+
+没有配置共享会话时，上面三条命令在本机独立运行。参数只写要找的按钮名或短语。模型按文字相似度排序，
+无法可靠判断否定、条件和多步指令。先预览，核对目标后再加 `--execute` 并逐次确认。
+
+- `--match` 优先匹配原生按钮。没有具名按钮或控件树不完整时，改用系统 OCR。
+- `--ocr` 精确匹配窗口中的一行文字，无需模型包。加 `--match` 可跨语言匹配。
+  Windows 需要相应的 OCR 语言包。文字所在位置未必可点击，Windows 仍要求 UIA 支持操作。
+- 精确匹配无需读取权重。语义匹配最多比较 48 个候选，得分过低、候选过近、
+  模型缺失或校验失败就停止。纯图标或复杂任务可单独使用 `--vision`。
+
+### 与 Jiandu 共用一个常驻模型
+
+将 `minilm-zh-en-v1.zip` 解压到 Bamboo 所在用户的 `~/.bamboo`，
+Windows 使用 `%USERPROFILE%\.bamboo`。中英版 INT8 模型和分词器共 66.9 MB，
+位于 `models/minilm-zh-en-v1/`。旧版保留在原目录。
+[原始模型](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2)
+的词表和向量表同步裁剪到 106,185 个词元，其他语言的效果可能下降。
+
+在 Zenith 工作区的 Mac 上，构建 release 版 Nova、debug 版 Bamboo 和带
+`local-semantic` 的 debug 版 Jiandu 之后，打开
+[`shared-minilm-macos.command`](scripts/shared-minilm-macos.command)。
+它启动独立的临时 Bamboo 服务，用一条临时 Jiandu 查询预热模型。在该终端内运行
+`minilm_demo`，或用 `nova live --window Demo --match 安排会议` 预览按钮。
+输入 `exit` 关闭服务。现有桌面安装保持不变。
+
+其他启动方式下，每次启动会话时随机生成 32 字节，编码成 64 位十六进制字符串，通过环境变量
+`BAMBOO_MINILM_KEY` 传给 Bamboo 和两个受信任的客户端，避免写入命令行或日志。
+Bamboo HTTP 端口默认为 9562。自定义端口时将两个客户端的
+`BAMBOO_MINILM_PORT` 设为同一端口。Nova 显式传入的 `--port` 优先。
+
+配置后，`nova live --window Demo --match 安排会议` 和启用 `local-semantic`
+的 Jiandu `passages` 在建索引时指定 `"semantic":true`，即可自动复用 Bamboo
+按需加载的同一模型。加 `--shared` 可明确要求共享会话。共享配置不完整或服务断开时，
+Nova 停止语义匹配，Jiandu 保留词法检索，两者都不会自动另载模型。
+
+独立使用时不设置这两个变量，也可以在 Nova 指定 `--local-only --match`。
+Nova 优先读取用户主目录的版本化模型目录，目录不存在时才读取程序旁的同名目录。
+所有加载路径均校验大小和 SHA-256，不自动下载文件。
+
+精确匹配跳过推理。语义匹配只向本机 Bamboo 发送目标和候选标签，使用 OCR 时包括识别出的文字。
+截图留在 Nova。共享模式下连接或推理失败会停止。下方打包命令的 `--shared` 只控制包的内容。
+构建三个程序后，可用 `bash scripts/test-live-macos.sh shared` 在临时窗口验证复用和断线行为。
+用 `bash scripts/test-live-macos.sh bench-shared` 对比独立模式与共享模式的进程常驻内存（RSS）。
+各进程的 RSS 相加可能重复计算共享内存页。
+
+开发者可分别打包程序和模型。Windows 将程序路径换成 `nova.exe` 的实际位置。
+
+```sh
+python3 scripts/package-live-local.py --shared target/release/nova nova-shared.zip
+python3 scripts/package-live-local.py --model-only minilm-zh-en-v1.zip
+```
+
+从原版文件构建裁剪包时，打包机需要 `onnx==1.23.2` 和 `numpy==2.5.5`。
+已有裁剪包时可直接复用，运行时无需 Python。
+省略两个模式参数可制作包含模型的独立离线包。构建模型包时可用 `--assets` 指向已有的
+`model.onnx`、`tokenizer.json` 和 `LICENSE-2.0.txt` 所在目录。macOS 上将 `NOVA_BIN`
+设为解压后的程序路径，运行 `bash scripts/test-live-macos.sh bench-local` 测试三种离线预览。
+
+### 执行与核验
+
+单独使用 `--local-only` 不连接 Bamboo，截图留在本机。按钮名必须完全匹配，Nova 每一步
+都会重新定位，目标有歧义或确认期间画面变化就停止。用 `--expect` 指定需要核验的
+完整状态文字，若已出现就不再操作。未指定时，本地或文本按钮计划只确认已发出点击。
+移动鼠标或按 Ctrl-C 可停止。
+
+文字规划和视觉规划使用同一个 Bamboo 视觉模型和账号。使用支持视觉模型发现的 Bamboo 版本，
+添加兼容 OpenAI 的 Magpie 服务（例如 `http://127.0.0.1:3425/v1`），把实际模型 ID
+（例如 `remote-magpie/auto/dashscope.deepseek-v4.1-flash-1214`）加入可用模型并设为
+视觉模型。可用 `--model` 指定其他模型 ID 或 `账号/模型`，用 `--port` 修改 Bamboo
+端口（默认 9562）。Nova 对 DeepSeek Flash 请求设置 `reasoning_effort=none`，
+是否关闭思考取决于网关。
+
+请先关闭敏感内容。进入视觉规划后，即使在预览模式下，也会发送任务、预期状态、
+已尝试的动作、可用按钮中心坐标和窗口截图。最终核验状态时可只发变化区域，
+局部截图不能触发操作。模型可一次规划 1 到 4 个具名按钮，也支持单步点击、
+滚动和单行输入。默认最多执行 6 步，再检查一次结果。请复核模型报告的完成状态。
+
+构建调试版后，可用 `bash scripts/test-live-macos.sh bench` 测试默认本地路径。
+脚本只自动确认自己创建的临时窗口里的单次点击。共运行 10 次，计时从启动 Nova 到
+回读完成，包含确认提示和执行，不包含建窗和人工等待。首次启动单列，后九次复用截图服务。
+用 `sequence` 测试离线多步操作。`text`、`vision` 和 `vision-sequence` 使用已配置的模型，可能产生费用。
+
+启动 Bamboo 后，用 `bash scripts/test-live-macos.sh bench-model` 在同一个临时窗口
+各测 5 次文本预览和直达视觉预览。脚本调用已配置的模型，可能产生费用。
+每次检查按钮和请求次数，统计从启动 Nova 到预览退出的中位耗时和两秒内完成的比例，
+不含人工确认、点击和结果核验。可用 `BAMBOO_PORT` 指定端口。
+
 ## 安装
 
 | 平台 | 已发布的 v0.3.0 |
