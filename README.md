@@ -921,6 +921,16 @@ x86_64/ARM64 archives and the Bamboo plugin bundle. The CLI `.tar.gz` name and
 checksum outputs stay unchanged for Homebrew and the Bamboo plugin
 manifest.
 
+After signed stable plugin assets are uploaded, Release dispatches
+`publish-plugin-npm.yml` on `master` for `@bigduu/nova-plugin`. Configure the
+npm trusted publisher for `bigduu/Nova`, that workflow file and the
+`npm-plugin` environment, restricted to `master`. The CLI token is separate.
+To check or retry a release without rebuilding, run **Publish Nova plugin to npm**
+on `master` with its version (omit `v`) and `verify` or `publish`. Existing
+versions must match the signed contents. Only newer stable versions can advance
+`latest`. The one-time `activate` operation uses release `0.3.1` to publish
+`0.3.1-oidc.0` under `oidc-check`, preserving the signed plugin and `latest`.
+
 Run the hermetic release checks before tagging:
 
 ```sh

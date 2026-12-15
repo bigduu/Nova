@@ -1,0 +1,120 @@
+name: Publish Nova plugin to npm
+run-name: "Nova plugin ${{ inputs.version }} • ${{ inputs.operation }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable Nova release version without v
+        type: string
+        required: true
+      operation:
+        description: Verify, publish, or activate Trusted Publishing once from 0.3.1
+        type: choice
+        options: [verify, publish, activate]
+        required: true
+        default: verify
+      release_commit:
+        description: Expected immutable release commit (provided by Release)
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: nova-plugin-npm
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'bigduu/Nova' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      missing: ${{ steps.pack.outputs.missing }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+      version: ${{ steps.pack.outputs.version }}
+      artifact: plugin-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Authenticate release, pack and compare any published version
+        id: pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          OPERATION: ${{ inputs.operation }}
+          COMMIT: ${{ inputs.release_commit }}
+        run: python3 scripts/plugin_npm.py "$VERSION" "$OPERATION" "$COMMIT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: inputs.operation != 'verify' && steps.pack.outputs.missing == 'true'
+        with:
+          name: plugin-${{ github.run_attempt }}
+          path: plugin.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: verify
+    if: >-
+      github.ref == 'refs/heads/master' && needs.verify.outputs.missing == 'true' &&
+      (inputs.operation == 'publish' || inputs.operation == 'activate')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-plugin
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.verify.outputs.artifact }}
+      - name: Publish the verified tarball with npm Trusted Publishing
+        env:
+          EXPECTED: ${{ needs.verify.outputs.sha256 }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          OPERATION: ${{ inputs.operation }}
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+        run: |
+          set -euo pipefail
+          echo "$EXPECTED  plugin.tgz" | sha256sum -c -
+          package=@bigduu/nova-plugin
+          previous=$(npm view "$package" dist-tags.latest --prefer-online)
+          test -n "$previous"
+          tag=latest
+          if [[ "$OPERATION" == activate ]]; then
+            [[ "$VERSION" == 0.3.1-oidc.0 ]]
+            tag=oidc-check
+          else
+            # Compare numeric components immediately before writing latest.
+            jq -en --arg old "$previous" --arg new "$VERSION" '
+              def stable: select(test("^[0-9]+[.][0-9]+[.][0-9]+$")) | split(".") | map(tonumber);
+              ($new | stable) > ($old | stable)'
+          fi
+          npm publish ./plugin.tgz --ignore-scripts --access public --provenance --tag "$tag"
+          curl -fsS --retry 6 --retry-all-errors --retry-delay 5 \
+            "$NPM_CONFIG_REGISTRY/$package/-/nova-plugin-$VERSION.tgz" -o published.tgz
+          echo "$EXPECTED  published.tgz" | sha256sum -c -
+          for _ in {1..12}; do
+            current=$(npm view "$package" dist-tags --json --prefer-online)
+            if jq -e --arg tag "$tag" --arg v "$VERSION" '.[$tag] == $v' <<<"$current"; then
+              if [[ "$OPERATION" == activate ]]; then
+                [[ $(jq -r '.latest' <<<"$current") == "$previous" ]] || exit 1
+              fi
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
