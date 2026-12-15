@@ -53,6 +53,8 @@ With `--execute`, review each tool and its arguments before typing `yes`.
 This authorizes both execution and returning the result to the model. Window
 titles, calendar data and other private content may be included. Only connect
 trusted servers. MCP tools can change data. Press Return to decline.
+Agent stops on MCP image results. Check the tool before retrying, since
+the approved action may already have run.
 
 The agent refreshes the catalog between calls. A local activation requires a
 fresh semantic read and another read of the same window before completion.
