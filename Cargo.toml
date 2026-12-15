@@ -90,7 +90,6 @@ sha2 = { version = "0.10.9", features = ["asm"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 # Verified, user-triggered initial Nova.app setup. Only stored/deflated ZIPs
 # are needed; native ditto preserves app metadata and download quarantine.
-sha2 = "0.10.9"
 tempfile = "3.27"
 zip = { version = "6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
@@ -225,3 +224,11 @@ windows = { version = "0.58", features = [
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
 ] }
+
+# Live runs local label matching in process. No Python, ONNX Runtime DLL or GPU required.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+getrandom = "0.3"
+ureq = { version = "3.3", default-features = false }
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+sha2 = "0.10.9"

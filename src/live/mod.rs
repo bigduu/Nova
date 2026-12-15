@@ -1,0 +1,738 @@
+//! Supervised, window-scoped control. The model has no direct tool access.
+mod bamboo;
+mod delta;
+mod desktop;
+mod plan;
+mod semantic;
+use plan::{Controls, Plan};
+#[cfg(test)]
+mod tests;
+
+use crate::bamboo::Bamboo;
+use anyhow::{bail, ensure, Context, Result};
+use clap::{Args, ValueEnum};
+use desktop::Desktop;
+use nova::capture::screenshot::EncodedCapture as Frame;
+use nova::search::SearchEngine;
+use serde::{Deserialize, Serialize};
+use std::{io::IsTerminal, time::Duration};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::OnceCell;
+
+#[derive(Debug, Args)]
+pub struct Options {
+    /// Unique visible title or app substring. May share button labels or screenshots unless --local-only.
+    #[arg(long)]
+    window: Option<String>,
+    /// Bamboo HTTP port on 127.0.0.1 (default 9562).
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+    port: Option<u16>,
+    /// Pin an exact model or account/model. Default accepts Bamboo's selected DS V4.1 Flash.
+    #[arg(long)]
+    model: Option<String>,
+    /// Allow native input after individual terminal confirmations.
+    #[arg(long)]
+    execute: bool,
+    /// Maximum actions including waits. Use --expect for a final status check.
+    #[arg(long, default_value_t = 6, value_parser = clap::value_parser!(u8).range(1..=20))]
+    max_steps: u8,
+    /// Choose a search engine. Defaults to NOVA_SEARCH_ENGINE, then the system region.
+    #[arg(
+        long,
+        alias = "search-engine",
+        value_enum,
+        ignore_case = true,
+        conflicts_with = "window"
+    )]
+    engine: Option<SearchEngine>,
+    /// Use the goal verbatim as a web query. Skip model planning.
+    #[arg(long, conflicts_with_all = ["window", "model", "local_only", "expect"])]
+    search: bool,
+    /// Require Bamboo on --port. A configured MiniLM session shares automatically.
+    #[arg(long, requires = "local_match", conflicts_with = "local_only")]
+    shared: bool,
+    /// Match a single target label using MiniLM. Supply a short label, not instructions.
+    #[arg(long="match", requires="window", conflicts_with_all=["vision","model"])]
+    local_match: bool,
+    /// Locate one line of visible text locally. Exact unless combined with --match.
+    #[arg(long, requires="window", conflicts_with_all=["vision","model"])]
+    ocr: bool,
+    /// Never contact Bamboo. By default only allow exact native buttons and status checks.
+    #[arg(long, requires = "window", conflicts_with = "model")]
+    local_only: bool,
+    /// After local matching, go straight to the window image. Preview also sends the image.
+    #[arg(long, requires = "window", conflicts_with = "local_only")]
+    vision: bool,
+    /// Finish when this exact status text appears in the selected window.
+    #[arg(long, requires = "window")]
+    expect: Option<String>,
+    /// Describe a search in any language, or give a task for --window. Preview may use Bamboo.
+    goal: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Action {
+    Clarify {
+        question: String,
+    },
+    Search {
+        engine: Option<SearchEngine>,
+        query: String,
+    },
+    Plan {
+        buttons: Vec<String>,
+    },
+    Full {},
+    Click {
+        x: u32,
+        y: u32,
+    },
+    Scroll {
+        x: u32,
+        y: u32,
+        lines: i32,
+    },
+    Type {
+        text: String,
+    },
+    Wait {},
+    Done {},
+    Stop {},
+}
+
+impl Action {
+    fn validate(&self, frame: &Frame) -> Result<()> {
+        if let Self::Click { x, y } | Self::Scroll { x, y, .. } = self {
+            ensure!(
+                *x < frame.width && *y < frame.height,
+                "point outside window"
+            );
+        }
+        if let Self::Scroll { lines, .. } = self {
+            ensure!(
+                (1..=8).contains(&lines.unsigned_abs()),
+                "invalid scroll distance"
+            );
+        }
+        if let Self::Type { text } = self {
+            let forbidden = text.chars().any(|c| {
+                c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            });
+            ensure!(
+                (1..=200).contains(&text.chars().count()) && !forbidden,
+                "invalid text"
+            );
+        }
+        Ok(())
+    }
+}
+
+trait Window {
+    async fn observe(&mut self) -> Result<Frame>;
+    /// A preview frame can never be used to dispatch input.
+    async fn preview(&mut self) -> Result<Frame> {
+        self.observe().await
+    }
+    async fn read_text(&self, frame: &Frame) -> Result<Vec<nova::platform::OcrLine>> {
+        let jpeg = frame.jpeg.clone();
+        let (w, h) = (frame.width, frame.height);
+        tokio::task::spawn_blocking(move || {
+            let ocr = nova::platform::ocr();
+            let lines = ocr
+                .recognize_with_mode(
+                    &jpeg,
+                    w,
+                    h,
+                    &["zh-Hans", "en-US"],
+                    nova::platform::OcrMode::Auto,
+                )
+                .map_err(anyhow::Error::msg)?;
+            #[cfg(target_os = "macos")]
+            let lines = if lines
+                .iter()
+                .any(|l| l.confidence < 0.75 && l.text.is_ascii())
+            {
+                // Vision's multilingual Accurate recognizer can assign a
+                // low score to English captions. Cross-check on these same
+                // pixels, keeping all competing and duplicate lines.
+                let fast = ocr
+                    .recognize_with_mode(&jpeg, w, h, &["en-US"], nova::platform::OcrMode::Fast)
+                    .unwrap_or_default();
+                corroborate_english(lines, &fast)
+            } else {
+                lines
+            };
+            Ok(lines)
+        })
+        .await?
+    }
+    async fn controls(&self, frame: Option<&Frame>, expected: Option<&str>) -> Controls;
+    fn check_pointer(&self) -> Result<()>;
+    fn apply(&mut self, frame: &Frame, action: &Action, label: Option<&str>) -> Result<()>;
+}
+
+// Defer even model discovery until local matching or verification needs it.
+// Keep the same account/model for text and any later visual decisions.
+async fn window_model<'a>(options: &Options, client: &'a OnceCell<Bamboo>) -> Result<&'a Bamboo> {
+    ensure!(
+        !options.local_only && !options.local_match && !options.ocr,
+        "local-only mode could not resolve the button or verify the expected status"
+    );
+    client
+        .get_or_try_init(|| Bamboo::connect(options.port.unwrap_or(9562), options.model.as_deref()))
+        .await
+}
+
+async fn planning_frame(window: &mut impl Window, execute: bool) -> Result<Frame> {
+    let started = std::time::Instant::now();
+    let frame = if execute {
+        window.observe().await?
+    } else {
+        window.preview().await?
+    };
+    eprintln!("Window capture {} ms.", started.elapsed().as_millis());
+    Ok(frame)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn corroborate_english(
+    mut lines: Vec<nova::platform::OcrLine>,
+    fast: &[nova::platform::OcrLine],
+) -> Vec<nova::platform::OcrLine> {
+    for line in &mut lines {
+        if line.confidence >= 0.75 || !line.text.is_ascii() {
+            continue;
+        }
+        let mut matches = fast.iter().filter(|f| f.text == line.text);
+        if let Some(other) = matches.next() {
+            if matches.next().is_none()
+                && other.confidence >= 0.75
+                && (line.center.0 - other.center.0).hypot(line.center.1 - other.center.1) <= 8.0
+            {
+                line.confidence = other.confidence;
+            }
+        }
+    }
+    lines
+}
+
+async fn text_target(
+    window: &impl Window,
+    frame: &Frame,
+    controls: &Controls,
+    goal: &str,
+    semantic: bool,
+    shared: Option<u16>,
+) -> Result<(String, Action)> {
+    let lines = window.read_text(frame).await?;
+    let goal = goal.to_owned();
+    let line = tokio::task::spawn_blocking(move || {
+        let labels: Vec<_> = lines.iter().map(|l| l.text.clone()).collect();
+        let index = semantic::select(&goal, &labels, semantic, shared)?;
+        Ok::<_, anyhow::Error>(lines[index].clone())
+    })
+    .await??;
+    let (x, y) = (line.center.0.round(), line.center.1.round());
+    ensure!(
+        x >= 0. && y >= 0. && x < f64::from(frame.width) && y < f64::from(frame.height),
+        "invalid OCR center"
+    );
+    if line.confidence >= 0.75 {
+        return Ok((
+            line.text,
+            Action::Click {
+                x: x as u32,
+                y: y as u32,
+            },
+        ));
+    }
+    // Do not dispatch a low-confidence OCR point. Only a uniquely named
+    // native button can authorize a proposal at its own verified center.
+    let Some(Action::Click { x: bx, y: by }) = controls.resolve(&line.text)? else {
+        bail!("unreliable OCR target without a matching native button")
+    };
+    ensure!(
+        (x - f64::from(bx)).hypot(y - f64::from(by)) <= 8.,
+        "OCR and native positions disagree"
+    );
+    eprintln!("Weak OCR backed by matching native button.");
+    Ok((line.text, Action::Click { x: bx, y: by }))
+}
+
+impl Options {
+    fn shared_port(&self) -> Result<Option<u16>> {
+        self.resolve_shared_port(
+            std::env::var_os("BAMBOO_MINILM_PORT").as_deref(),
+            crate::MINILM_KEY.get().is_some(),
+        )
+    }
+
+    fn resolve_shared_port(
+        &self,
+        configured: Option<&std::ffi::OsStr>,
+        has_key: bool,
+    ) -> Result<Option<u16>> {
+        if !self.local_match || self.local_only {
+            return Ok(None);
+        }
+        if !self.shared && !has_key && configured.is_none() {
+            return Ok(None);
+        }
+        if let Some(port) = self.port {
+            return Ok(Some(port));
+        }
+        if let Some(raw) = configured {
+            let port = raw
+                .to_str()
+                .context("invalid MiniLM port")?
+                .parse::<u16>()?;
+            ensure!(port > 0, "invalid MiniLM port");
+            return Ok(Some(port));
+        }
+        Ok(Some(9562))
+    }
+}
+
+async fn match_target(
+    options: &Options,
+    native: &Controls,
+    window: &mut impl Window,
+) -> Result<(Plan, Option<Frame>)> {
+    let mut plan = Plan {
+        direct: true,
+        ..Default::default()
+    };
+    ensure!(
+        plan::valid_label(&options.goal),
+        "provide a short target label"
+    );
+    // Ignore unnamed window controls, but keep duplicate and competing
+    // names visible to the ranker. Never take just the first N names.
+    let labels: Vec<_> = native
+        .buttons
+        .iter()
+        .filter(|(label, _, _)| !label.trim().is_empty())
+        .map(|(label, _, _)| label.clone())
+        .collect();
+    if options.ocr || !native.complete || labels.is_empty() {
+        return Ok((plan, Some(planning_frame(window, options.execute).await?)));
+    }
+    let goal = options.goal.clone();
+    let shared = options.shared_port()?;
+    let choose = async {
+        tokio::task::spawn_blocking(move || {
+            let index = semantic::select(&goal, &labels, true, shared)?;
+            Ok::<_, anyhow::Error>(labels[index].clone())
+        })
+        .await?
+    };
+    let (name, frame) = if options.execute {
+        let (name, frame) = tokio::try_join!(choose, planning_frame(window, true))?;
+        (name, Some(frame))
+    } else {
+        (choose.await?, None)
+    };
+    native.resolve(&name)?.context("local button disappeared")?;
+    plan.pending.push_back(name);
+    Ok((plan, frame))
+}
+
+async fn initial_plan(
+    options: &Options,
+    native: &Controls,
+    client: &OnceCell<Bamboo>,
+    window: &mut impl Window,
+) -> Result<(Plan, Option<Frame>)> {
+    if options.local_match || options.ocr {
+        return match_target(options, native, window).await;
+    }
+    let local = Plan::offline(&options.goal, native, options.max_steps)?;
+    if !local.pending.is_empty() {
+        eprintln!("Local button plan. No model requested.");
+        return Ok((local, None));
+    }
+    ensure!(
+        !options.local_only,
+        "local-only mode could not resolve the button"
+    );
+    let labels = native.labels();
+    if options.vision || labels.is_empty() {
+        // The image is already required, so hide model discovery behind
+        // capture. No speculative image is sent to a provider.
+        let (_, frame) = tokio::try_join!(
+            window_model(options, client),
+            planning_frame(window, options.execute)
+        )?;
+        return Ok((Plan::default(), Some(frame)));
+    }
+    let choose = async {
+        let model = window_model(options, client).await?;
+        model.choose_buttons(options, &labels).await
+    };
+    // Execution always requires a local frame for the approval guard.
+    // Capture it during text planning. If vision is requested, ground the
+    // proposal on this same frame. Re-capture after approval on every route.
+    let (plan, frame) = if options.execute {
+        let (plan, frame) = tokio::try_join!(choose, planning_frame(window, true))?;
+        (plan, Some(frame))
+    } else {
+        (choose.await?, None)
+    };
+    if plan.is_none() {
+        eprintln!("Button labels insufficient. Switching to visual planning.");
+    }
+    Ok((plan.unwrap_or_default(), frame))
+}
+
+async fn session(
+    options: &Options,
+    window: &mut impl Window,
+    mut approval: impl tokio::io::AsyncBufRead + Unpin,
+) -> Result<()> {
+    let discovery = std::time::Instant::now();
+    window.check_pointer()?;
+    let native = window.controls(None, options.expect.as_deref()).await;
+    window.check_pointer()?;
+    eprintln!(
+        "Native control discovery {} ms.",
+        discovery.elapsed().as_millis()
+    );
+    if options.expect.is_some() && native.expected_visible {
+        eprintln!("Verified exact status without input.");
+        return Ok(());
+    }
+
+    let client = OnceCell::new();
+    let (mut plan, mut prepared) = initial_plan(options, &native, &client, window).await?;
+    window.check_pointer()?;
+    if !options.execute && !plan.pending.is_empty() {
+        eprintln!(
+            "Preview only. Button sequence {:?}. No screenshot or input. Planning {} ms.",
+            plan.pending,
+            discovery.elapsed().as_millis()
+        );
+        return Ok(());
+    }
+
+    let mut attempts = Vec::new();
+    let mut previous = None;
+    let mut last_label = None;
+    let mut verify_only = false;
+    loop {
+        let started = if attempts.is_empty() {
+            discovery
+        } else {
+            std::time::Instant::now()
+        };
+        window.check_pointer()?;
+        let frame = match prepared.take() {
+            Some(frame) => frame,
+            None => planning_frame(window, options.execute).await?,
+        };
+        window.check_pointer()?;
+        let reading = std::time::Instant::now();
+        let controls = window
+            .controls(Some(&frame), options.expect.as_deref())
+            .await;
+        eprintln!(
+            "Frame control discovery {} ms.",
+            reading.elapsed().as_millis()
+        );
+        window.check_pointer()?;
+        if controls.expected_visible && options.expect.is_some() {
+            eprintln!(
+                "Verified exact status (actions={}, check={} ms).",
+                attempts.len(),
+                started.elapsed().as_millis()
+            );
+            return Ok(());
+        }
+        let remaining = usize::from(options.max_steps) - attempts.len();
+        verify_only |= remaining == 0;
+        let mut label = None;
+        let mut ocr_label = None;
+        let decision = if !plan.pending.is_empty() {
+            let (step, name) = plan.next(&controls)?;
+            label = Some(name);
+            step
+        } else if attempts.is_empty() && (options.ocr || options.local_match) {
+            let (name, action) = text_target(
+                window,
+                &frame,
+                &controls,
+                &options.goal,
+                options.local_match,
+                options.shared_port()?,
+            )
+            .await?;
+            eprintln!("Local OCR text {name:?}.");
+            ocr_label = Some(name);
+            action
+        } else {
+            let response = window_model(options, &client)
+                .await?
+                .decide(
+                    options,
+                    &frame,
+                    &attempts,
+                    &controls,
+                    verify_only,
+                    previous.as_ref(),
+                )
+                .await?;
+            if verify_only {
+                ensure!(
+                    matches!(response, Action::Done {} | Action::Stop {}),
+                    "action limit reached, verification only"
+                );
+            }
+            if let Action::Plan { buttons } = response {
+                plan = Plan::proposed(buttons, remaining)?;
+                let (step, name) = plan.next(&controls)?;
+                label = Some(name);
+                step
+            } else {
+                response
+            }
+        };
+        let last_planned_button = label.is_some() && plan.pending.is_empty();
+        if let (None, Action::Click { x, y }) = (&label, &decision) {
+            label = controls.button_at(*x, *y)?.map(str::to_owned);
+            if let (Some(text), Some(button)) = (&ocr_label, &label) {
+                ensure!(text == button, "OCR and native button disagree");
+            }
+        }
+        if let Some(name) = &label {
+            eprintln!(
+                "Accessibility button {name:?} ({} queued)",
+                plan.pending.len()
+            );
+        }
+        decision.validate(&frame)?;
+        eprintln!(
+            "Step {} ({}×{} px, {} ms) {decision:?}",
+            attempts.len() + 1,
+            frame.width,
+            frame.height,
+            started.elapsed().as_millis()
+        );
+        match decision {
+            Action::Done {} => return Ok(()),
+            Action::Plan { .. }
+            | Action::Full {}
+            | Action::Search { .. }
+            | Action::Clarify { .. } => {
+                bail!("unexpected window action")
+            }
+            Action::Stop {} => bail!("model stopped without confirming completion"),
+            _ if !options.execute => {
+                eprintln!("Preview only. No input sent.");
+                return Ok(());
+            }
+            _ if attempts.len() >= usize::from(options.max_steps) => bail!("action limit reached"),
+            Action::Wait {} => tokio::time::sleep(Duration::from_millis(500)).await,
+            _ => {
+                ensure!(
+                    attempts.last() != Some(&decision)
+                        || (label.is_some() && last_label.is_some() && last_label != label),
+                    "repeated action blocked"
+                );
+                eprintln!("Type yes to perform this action, or press Return to stop.");
+                let mut answer = String::new();
+                approval.read_line(&mut answer).await?;
+                ensure!(answer.trim() == "yes", "cancelled");
+                let execution = std::time::Instant::now();
+                let current = window.observe().await?;
+                ensure!(
+                    frame.view == current.view
+                        && frame.target_pid == current.target_pid
+                        && frame.jpeg == current.jpeg,
+                    "window changed before execution, stopped"
+                );
+                if ocr_label.is_some() || label.is_some() {
+                    let fresh = window
+                        .controls(Some(&current), options.expect.as_deref())
+                        .await;
+                    ensure!(
+                        !fresh.expected_visible,
+                        "expected status reached before execution"
+                    );
+                    if let Some(name) = &ocr_label {
+                        let (_, point) =
+                            text_target(window, &current, &fresh, name, false, None).await?;
+                        ensure!(point == decision, "OCR target changed before execution");
+                    }
+                    if let Some(name) = &label {
+                        ensure!(
+                            fresh.resolve(name)?.as_ref() == Some(&decision),
+                            "button changed before execution, stopped"
+                        );
+                    }
+                }
+                window.check_pointer()?;
+                window.apply(&frame, &decision, label.as_deref())?;
+                eprintln!(
+                    "Confirmed input dispatched in {} ms.",
+                    execution.elapsed().as_millis()
+                );
+                if plan.direct && plan.pending.is_empty() && options.expect.is_none() {
+                    eprintln!("Requested button presses dispatched. No status check requested.");
+                    return Ok(());
+                }
+                verify_only |= last_planned_button;
+                let settled = tokio::time::Instant::now() + Duration::from_millis(200);
+                if let Some(expected) = options.expect.as_deref() {
+                    // A fresh local status read can finish a step without
+                    // taking another screenshot or waiting for a fixed delay.
+                    tokio::time::sleep(Duration::from_millis(35)).await;
+                    let status = window.controls(None, Some(expected)).await;
+                    window.check_pointer()?;
+                    if status.expected_visible {
+                        eprintln!(
+                            "Verified exact status locally after {} action(s).",
+                            attempts.len() + 1
+                        );
+                        return Ok(());
+                    }
+                }
+                tokio::time::sleep_until(settled).await;
+            }
+        }
+        last_label = label;
+        previous = Some(frame);
+        attempts.push(decision);
+    }
+}
+
+fn region_default(locale: &str) -> SearchEngine {
+    let region = locale
+        .split('@')
+        .next()
+        .unwrap_or_default()
+        .split(['_', '-'])
+        .skip(1)
+        .find(|part| {
+            part.len() == 2 || part.len() == 3 && part.bytes().all(|c| c.is_ascii_digit())
+        });
+    if region.is_some_and(|code| code.eq_ignore_ascii_case("CN")) {
+        SearchEngine::Baidu
+    } else {
+        SearchEngine::Google
+    }
+}
+
+fn select_engine(
+    flag: Option<SearchEngine>,
+    named: Option<SearchEngine>,
+    preference: Option<&str>,
+) -> Result<SearchEngine> {
+    if let (Some(explicit), Some(requested)) = (flag, named) {
+        ensure!(
+            explicit == requested,
+            "requested engine conflicts with --engine, check the search goal"
+        );
+    }
+    if let Some(engine) = flag.or(named) {
+        return Ok(engine);
+    }
+    if let Some(name) = preference {
+        return SearchEngine::from_str(name.trim(), true)
+            .map_err(|_| anyhow::anyhow!("NOVA_SEARCH_ENGINE must be google, baidu or bing"));
+    }
+    #[cfg(target_os = "windows")]
+    let locale = windows::Globalization::GeographicRegion::new()
+        .and_then(|region| region.CodeTwoLetter())
+        .map(|code| format!("und-{code}"))
+        .unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    let locale = std::process::Command::new("/usr/bin/defaults")
+        .args(["read", "-g", "AppleLocale"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .unwrap_or_default();
+    Ok(region_default(locale.trim()))
+}
+
+// Without an explicitly selected window the only permitted operation is a
+// search with a fixed provider. The planner never supplies a URL or command.
+async fn search_query(options: &Options) -> Result<(SearchEngine, String)> {
+    ensure!(
+        options.window.is_none() && !options.local_only && options.expect.is_none(),
+        "search cannot access a window or run in local-only mode"
+    );
+    let (named, query) = if options.search {
+        (None, options.goal.clone())
+    } else {
+        let model = Bamboo::connect(options.port.unwrap_or(9562), options.model.as_deref()).await?;
+        let started = std::time::Instant::now();
+        let decision = model.interpret_search(&options.goal).await?;
+        eprintln!("Planning took {} ms.", started.elapsed().as_millis());
+        match decision {
+            Action::Search { engine, query } => (engine, query),
+            Action::Clarify { question } if plan::valid_label(&question) => {
+                bail!("More information needed. {question}")
+            }
+            Action::Stop {} => bail!("No clear search request. Describe what to look up or select a window with --window."),
+            _ => bail!("unexpected action without a selected window"),
+        }
+    };
+    ensure!(
+        plan::valid_label(&query),
+        "invalid search query (expected 1–160 visible characters)"
+    );
+    let preference = std::env::var("NOVA_SEARCH_ENGINE").ok();
+    let engine = select_engine(options.engine, named, preference.as_deref())?;
+    Ok((engine, query))
+}
+
+pub async fn run(options: Options) -> Result<()> {
+    ensure!(
+        !options.goal.trim().is_empty() && options.goal.len() <= 8192,
+        "provide a window and a task of at most 8192 bytes"
+    );
+    ensure!(
+        !options.execute || (std::io::stdin().is_terminal() && std::io::stderr().is_terminal()),
+        "--execute requires an interactive terminal"
+    );
+    ensure!(
+        options.expect.as_deref().is_none_or(plan::valid_label),
+        "invalid expected status"
+    );
+    let Some(window) = options.window.as_ref() else {
+        let (engine, query) = search_query(&options).await?;
+        #[cfg(target_os = "windows")]
+        eprintln!("Open {engine:?} in your default browser with query {query:?}. This may appear in browser history.");
+        #[cfg(target_os = "macos")]
+        eprintln!("Open a temporary Chrome window and send this query to {engine:?}: {query:?}");
+        if !options.execute {
+            eprintln!("Preview only. No browser opened.");
+            return Ok(());
+        }
+        eprintln!("Type yes to open and submit, or press Return to cancel.");
+        let mut answer = String::new();
+        BufReader::new(tokio::io::stdin())
+            .read_line(&mut answer)
+            .await?;
+        ensure!(answer.trim() == "yes", "cancelled");
+        #[cfg(target_os = "macos")]
+        return nova::browser::web_search(engine, &query).await;
+        #[cfg(target_os = "windows")]
+        return nova::search::open_default_browser(engine, &query);
+    };
+    ensure!(!window.trim().is_empty(), "provide a window title");
+    let started = std::time::Instant::now();
+    let mut desktop = Desktop::new(window.clone()).await?;
+    eprintln!(
+        "Ready in {} ms. Move the pointer or press Ctrl-C to stop.",
+        started.elapsed().as_millis()
+    );
+    let guard = desktop.pointer;
+    tokio::select! {
+        biased;
+        result = guard.watch() => result,
+        result = session(&options,&mut desktop,BufReader::new(tokio::io::stdin())) => result,
+    }
+}

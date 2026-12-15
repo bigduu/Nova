@@ -6,6 +6,11 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 mod agent;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod bamboo;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod live;
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+static MINILM_KEY: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
 
 /// Nova — Computer Use MCP Server
 ///
@@ -156,6 +161,10 @@ enum Commands {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Agent(agent::Options),
 
+    /// Plan a web search or operate one window via Bamboo (preview by default).
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    Live(live::Options),
+
     /// Inspect or explicitly install the independent Nova.app (macOS only).
     App {
         #[command(subcommand)]
@@ -208,6 +217,14 @@ enum ChromeHostCommand {
 }
 
 fn main() -> Result<()> {
+    // Consume the session secret before initializing logging, Tokio or any
+    // desktop framework. Browser and capture children must not inherit it.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if let Some(key) = std::env::var_os("BAMBOO_MINILM_KEY") {
+        std::env::remove_var("BAMBOO_MINILM_KEY");
+        MINILM_KEY.get_or_init(|| key);
+    }
+
     // Init logging — MUST go to stderr. In stdio transport, stdout is the
     // JSON-RPC channel; any log line written there corrupts the protocol stream
     // and makes clients (e.g. when RUST_LOG is set) hang waiting for a response.
@@ -328,6 +345,14 @@ fn main() -> Result<()> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     if let Some(Commands::Agent(options)) = cli.command {
         let result = run_desktop_service(&runtime, agent::run(options));
+        runtime.shutdown_background();
+        return result;
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if let Some(Commands::Live(options)) = cli.command {
+        let result = run_desktop_service(&runtime, live::run(options));
+        // A takeover may cancel a pending terminal read. Never wait on stdin at exit.
         runtime.shutdown_background();
         return result;
     }
