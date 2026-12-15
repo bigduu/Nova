@@ -386,7 +386,22 @@ fn extended_frame_bounds(hwnd: HWND) -> Result<RECT, String> {
 /// includes; `PrintWindow` renders the full `GetWindowRect` area, so the
 /// fallback keeps using `win.*` exactly as before.
 pub fn capture_window(query: &str) -> Result<RawCapture, String> {
-    let win = resolve_window(query)?;
+    capture_selected(resolve_window(query)?, false)
+}
+
+/// Live may only send pixels from the selected HWND. Never fall back to a
+/// desktop BitBlt, which could include another application's pixels.
+pub fn capture_live_window(id: u64, pid: i32) -> Result<RawCapture, String> {
+    let window = crate::platform::window_manager()
+        .list_windows()
+        .map_err(|_| "cannot recheck window")?
+        .into_iter()
+        .find(|w| w.id == id && w.pid == pid && w.is_visible)
+        .ok_or("selected window disappeared")?;
+    capture_selected(window, true)
+}
+
+fn capture_selected(win: WindowHandle, strict: bool) -> Result<RawCapture, String> {
     // SAFETY: reconstructs the `HWND` from the id `platform::windows::window
     // ::list_windows` stashed there (the raw HWND value) — see that module's
     // `WindowHandle::id` doc for why this round-trip is sound.
@@ -417,6 +432,9 @@ pub fn capture_window(query: &str) -> Result<RawCapture, String> {
                     // visible instead of silently misaligning clicks again.
                     let (nw, nh) = (native.width() as f64, native.height() as f64);
                     if (nw - region_w).abs() > 2.0 || (nh - region_h).abs() > 2.0 {
+                        if strict {
+                            return Err("window texture and frame geometry disagree".into());
+                        }
                         tracing::warn!(
                             "WGC native size {nw}x{nh} vs DWMWA_EXTENDED_FRAME_BOUNDS \
                              {region_w}x{region_h} differ by more than 2px — dims reconciliation \
@@ -425,6 +443,7 @@ pub fn capture_window(query: &str) -> Result<RawCapture, String> {
                     }
                     ((rect.left as f64, rect.top as f64), (region_w, region_h))
                 }
+                Err(e) if strict => return Err(e),
                 Err(e) => {
                     tracing::debug!(
                         "DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS) failed ({e}); \
@@ -446,6 +465,7 @@ pub fn capture_window(query: &str) -> Result<RawCapture, String> {
                 window_pid: Some(win.pid),
             })
         }
+        Err(e) if strict => Err(e),
         Err(e) => {
             tracing::debug!(
                 "Windows.Graphics.Capture failed ({e}); falling back to PrintWindow/BitBlt (may \

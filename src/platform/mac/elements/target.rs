@@ -191,6 +191,62 @@ pub(super) fn global_window_bounds(window_id: u32) -> Option<UiBounds> {
     None
 }
 
+/// Resolve the exact window and button at the proposed point, without
+/// crossing into another app. Return false only before attempting an action.
+pub fn press_window_button(
+    pid: i32,
+    id: u64,
+    x: f64,
+    y: f64,
+    label: Option<&str>,
+    check: impl FnOnce() -> bool,
+) -> Result<bool, String> {
+    use core_foundation::string::CFString;
+    if !process_is_trusted() {
+        return Err("Accessibility permission required".into());
+    }
+    let app = AXUIElement::application(pid);
+    let Some(button) = super::hittest::element_at_position(&app, x, y)
+        .and_then(|hit| super::hittest::actionable_self_or_ancestor(&hit))
+        .filter(|element| super::attrs::click_action_for(element) == Some("AXPress"))
+    else {
+        return Ok(false);
+    };
+    let owner = element_attribute(&button, "AXWindow").and_then(|w| ax_window_id(&w));
+    if ax_pid(&button) != Some(pid) || owner.map(u64::from) != Some(id) {
+        return Err("cannot verify control in selected window".into());
+    }
+    if label.is_some_and(|name| {
+        ax_role(&button) != "AXButton"
+            || super::attrs::ax_label(&button) != name
+            || ax_bool(&button, "AXEnabled") != Some(true)
+    }) {
+        return Err("button label or state changed before execution".into());
+    }
+    if !check() {
+        return Err("mouse takeover, stopped".into());
+    }
+    button
+        .perform_action(&CFString::new("AXPress"))
+        .map_err(|_| "button press failed".to_string())?;
+    Ok(true)
+}
+
+/// PID-directed typing may only follow a verified non-secure text focus.
+pub fn focused_text_window(pid: i32) -> Option<u64> {
+    let app = AXUIElement::application(pid);
+    let field = element_attribute(&app, "AXFocusedUIElement")?;
+    if !matches!(
+        ax_role(&field).as_str(),
+        "AXTextField" | "AXTextArea" | "AXComboBox"
+    ) || super::attrs::ax_subrole(&field) == "AXSecureTextField"
+    {
+        return None;
+    }
+    let window = element_attribute(&field, "AXWindow")?;
+    ax_window_id(&window).map(u64::from)
+}
+
 fn app_name_fallback(pid: i32) -> String {
     crate::platform::mac::geometry::proc_path(pid)
         .and_then(|path| {
