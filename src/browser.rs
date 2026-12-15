@@ -249,6 +249,109 @@ async fn stop_browser(child: &mut Child) -> Result<()> {
     }
 }
 
+pub use crate::search::SearchEngine;
+
+/// One supervised search. The search text is never part of the command line
+/// of the browser. Keep the temporary profile alive for the user to read.
+pub async fn web_search(engine: SearchEngine, query: &str) -> Result<()> {
+    let home = reqwest::Url::parse(engine.home())?;
+    search_in_chrome(engine, query, &home, true).await
+}
+
+async fn search_in_chrome(
+    engine: SearchEngine,
+    query: &str,
+    home: &reqwest::Url,
+    keep_open: bool,
+) -> Result<()> {
+    use crate::platform::{
+        self,
+        mac::elements::{process_is_trusted, Search},
+    };
+    anyhow::ensure!(
+        process_is_trusted(),
+        "Accessibility permission required for browser search"
+    );
+    let executable = Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+    let profile = tempfile::Builder::new()
+        .prefix("nova-search-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut hangup = signal(SignalKind::hangup())?;
+    let pointer = platform::input().cursor_position()?;
+    let start = Instant::now();
+    let mut child = Command::new(executable)
+        .arg(path_flag(
+            "--user-data-dir=",
+            &profile.path().canonicalize()?,
+        ))
+        .args([
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-mode",
+            "--force-renderer-accessibility",
+            home.as_str(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .context("launch an isolated Google Chrome window")?;
+    let pid = child.id().context("Chrome exited before search")? as i32;
+    let mut state = Search::Loading;
+    let mut submitted = false;
+    let result = loop {
+        let verified = matches!(state, Search::Results);
+        tokio::select! {
+            _=interrupt.recv()=>break if verified {Ok(())} else {Err(anyhow::anyhow!("search cancelled"))},
+            _=terminate.recv()=>break Err(anyhow::anyhow!("search terminated")),
+            _=hangup.recv()=>break Err(anyhow::anyhow!("terminal closed")),
+            status=child.wait()=>break match status {
+                Ok(code) if verified && code.success()=>Ok(()),
+                _=>Err(anyhow::anyhow!("Chrome closed before normal completion"))
+            },
+            _=sleep(Duration::from_millis(75)), if !verified => {}
+        }
+        if start.elapsed() >= Duration::from_secs(15) {
+            break if matches!(state, Search::QueryVerified) {
+                Err(anyhow::anyhow!(
+                    "query verified, but no result link was confirmed"
+                ))
+            } else {
+                Err(anyhow::anyhow!(
+                    "could not verify search, check connectivity or browser prompts"
+                ))
+            };
+        }
+        if !submitted && platform::input().cursor_position()? != pointer {
+            break Err(anyhow::anyhow!("mouse takeover, stopped"));
+        }
+        if let Err(error) = state.advance(pid, engine, home, query, pointer) {
+            break Err(error);
+        }
+        if !submitted && matches!(state, Search::Submitted) {
+            submitted = true;
+            eprintln!("Search submitted in {} ms.", start.elapsed().as_millis());
+        }
+        if matches!(state, Search::Results) {
+            eprintln!(
+                "Verified query and result link in {} ms.",
+                start.elapsed().as_millis()
+            );
+            if !keep_open {
+                break Ok(());
+            }
+            eprintln!("Quit the temporary Chrome instance or press Ctrl-C to finish.");
+        }
+    };
+    stop_browser(&mut child).await?;
+    remove_profile(profile.path()).await?;
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +371,22 @@ mod tests {
         assert!(!is_native_host_origin(OsStr::new(
             "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
         )));
+    }
+
+    #[tokio::test]
+    #[ignore = "opens a temporary Chrome window and submits a local search form via macOS Accessibility"]
+    async fn supervised_search_in_isolated_chrome() {
+        use axum::{response::Html, routing::get, Router};
+        let app=Router::new().route("/",get(||async{Html(r#"<form role="search" action="/search">
+          <textarea name="q" aria-label="Search" autofocus onkeydown="if(event.key==='Enter'){event.preventDefault();this.form.requestSubmit()}"></textarea>
+        </form>"#)})).route("/search",get(||async{Html(r#"<main><a href="https://example.org/"><h3>Fixture result</h3></a></main>"#)}));
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let home =
+            reqwest::Url::parse(&format!("http://{}/", socket.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move { axum::serve(socket, app).await.unwrap() });
+        let result =
+            search_in_chrome(SearchEngine::Google, "Rust + 编程 & 语言", &home, false).await;
+        server.abort();
+        result.unwrap();
     }
 }
