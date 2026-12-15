@@ -25,6 +25,9 @@ jobs:
       - name: Validate release workflow and app packaging
         run: scripts/test-release-workflow.sh
 
+      - name: Test signed plugin packaging and npm publication guards
+        run: python3 scripts/test_plugin_npm.py
+
   chrome-extension:
     runs-on: ubuntu-latest
     defaults:
