@@ -1195,6 +1195,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "chrono",
  "clap",
  "core-foundation",
  "core-graphics 0.25.0",

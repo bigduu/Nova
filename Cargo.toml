@@ -29,7 +29,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppl
 
 [dependencies]
 # MCP protocol
-rmcp = { version = "=3.4.0", features = ["server", "transport-io", "transport-async-rw", "transport-streamable-http-server", "macros"] }
+rmcp = { version = "=3.4.0", features = ["client", "server", "transport-io", "transport-async-rw", "transport-streamable-http-server", "macros"] }
 
 # HTTP server (for Streamable HTTP transport)
 axum = "0.8"
@@ -60,6 +60,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # CLI
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
 
 # Error helpers
