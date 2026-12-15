@@ -347,6 +347,8 @@ jobs:
   # release at once — same TOCTOU concern `release-windows`'s own comment
   # documents for its ordering after `build`.
   plugin-manifest:
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
     runs-on: ubuntu-latest
     needs: [build, build-windows, release-meta, release-windows]
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.release-meta.result == 'success' && needs.release-windows.result == 'success' }}
@@ -498,6 +500,28 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/nova-plugin-v${{ steps.manifest.outputs.version }}.tar.gz.sig
+
+  # workflow_dispatch works with GITHUB_TOKEN. Only the master workflow
+  # receives OIDC, independently of the optional CLI npm and Homebrew jobs.
+  dispatch-plugin-npm:
+    needs: [release-meta, plugin-manifest]
+    if: >-
+      !cancelled() && github.repository == 'bigduu/Nova' &&
+      needs.plugin-manifest.result == 'success' &&
+      needs.plugin-manifest.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Queue the signed stable plugin for npm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.release-meta.outputs.version }}
+          COMMIT: ${{ needs.release-meta.outputs.commit }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || exit 0
+          gh workflow run publish-plugin-npm.yml --repo bigduu/Nova --ref master \
+            -f version="$VERSION" -f operation=publish -f release_commit="$COMMIT"
 
   # ── Which optional publish steps can run (presence of their secrets) ──
   gate:
