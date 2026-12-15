@@ -2,6 +2,11 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod agent;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod bamboo;
+
 /// Nova — Computer Use MCP Server
 ///
 /// A macOS + Windows desktop control MCP server that gives LLMs the ability to
@@ -147,6 +152,10 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// Plan a task using native desktop and connected Bamboo MCP tools.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    Agent(agent::Options),
+
     /// Inspect or explicitly install the independent Nova.app (macOS only).
     App {
         #[command(subcommand)]
@@ -315,6 +324,13 @@ fn main() -> Result<()> {
     // Shared capture daemon: serve capture requests over the per-user socket
     // (macOS only — see `maybe_run_capture_daemon`'s doc).
     maybe_run_capture_daemon(&cli);
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if let Some(Commands::Agent(options)) = cli.command {
+        let result = run_desktop_service(&runtime, agent::run(options));
+        runtime.shutdown_background();
+        return result;
+    }
 
     tracing::info!(
         "Nova Computer Use MCP Server v{}",
