@@ -16,8 +16,7 @@
 - **什么文字都能输入**：键盘输入支持完整 Unicode，包括中文、日文、韩文和 emoji。
 - **优先走无障碍语义的控制（v0.3.0）：** AX 优先的 `ax_read` / `ax_activate`
   （会拒绝过期快照）、上限 64 步并返回结构化失败信息的 `batch_actions`、负责权限的
-  Nova.app（开发预览版），以及可选的 Chrome DevTools 旁路服务。最新发布版：**v0.3.0** —
-  [Releases](https://github.com/bigduu/Nova/releases/tag/v0.3.0)。
+  Nova.app（开发预览版），以及可选的 Chrome DevTools 旁路服务。[最新发布版](https://github.com/bigduu/Nova/releases/latest)。
 
 <p align="center"><img src="docs/demos/browser-checklist.gif" alt="Nova 通过真实的浏览器 MCP 操作勾选两个演示条目并准备审阅。" width="720"></p>
 
@@ -27,7 +26,7 @@
 真实的 MCP 调用）。它在 Linux 上录制，因此不代表 macOS/Windows 原生桌面操作，不包含模型
 推理，也不是发布版二进制。复现说明里解释了 `--npx` 适配器和隔离浏览器的用法。
 
-## Nova Agent（macOS 和 Windows 源码预览）
+## Nova Agent（macOS 和 Windows v0.3.2 预览）
 
 运行 `nova agent --list-tools` 查看本机语义操作和 Bamboo 已发布的 MCP 工具。
 列出工具需要启动 Bamboo，无需调用模型。接入日历服务后可以尝试以下指令。
@@ -50,7 +49,7 @@ nova agent --mcp-server calendar --execute "List tomorrow's meetings"
 日程和天气取决于已授权的工具或可读的桌面内容。请配套使用支持本机 MCP 调用的
 Bamboo 源码版本，旧版本可能列得出工具，执行时返回 HTTP 404。
 
-## Nova Live（macOS 和 Windows 源码预览）
+## Nova Live（macOS 和 Windows v0.3.2 预览）
 
 指定 `--window` 时，Live 默认按以下顺序选择操作方式。省略 `--execute` 只预览。
 
@@ -205,12 +204,12 @@ python3 scripts/package-live-local.py --model-only minilm-zh-en-v1.zip
 
 ## 安装
 
-| 平台 | 已发布的 v0.3.0 |
+| 平台 | 安装来源 |
 | --- | --- |
 | macOS 14+（Homebrew） | `brew install bigduu/tap/nova` |
-| macOS 14+（手动） | 从 [Releases](https://github.com/bigduu/Nova/releases/tag/v0.3.0) 下载 `nova-v0.3.0-universal-apple-darwin.tar.gz` |
-| Windows x86_64 | `nova-v0.3.0-x86_64-pc-windows-msvc.zip` |
-| Windows ARM64 | `nova-v0.3.0-aarch64-pc-windows-msvc.zip` |
+| macOS 14+（手动） | 从 [Releases](https://github.com/bigduu/Nova/releases/latest) 下载 `nova-v<version>-universal-apple-darwin.tar.gz` |
+| Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
+| Windows ARM64 | `nova-v<version>-aarch64-pc-windows-msvc.zip` |
 | Linux | 不支持桌面操作（只能做无界面的协议检查） |
 
 **Homebrew（macOS）：**
@@ -225,10 +224,9 @@ nova --version
 权限。用 `which nova` 查看下面配置要填的路径：Apple Silicon 通常是
 `/opt/homebrew/bin/nova`，Intel Mac 通常是 `/usr/local/bin/nova`。
 
-**npm（macOS 和 Windows）：** macOS 上仍然推荐 Homebrew。`@bigduu/nova`（包版本
-0.3.1）是一个 Node 启动器，会下载对应的
-[v0.3.1](https://github.com/bigduu/Nova/releases/tag/v0.3.1) GitHub Release
-二进制：macOS universal，或 Windows x64 / ARM64。它不会安装 Linux 桌面二进制。
+**npm（macOS 和 Windows）：** macOS 上仍然推荐 Homebrew。`@bigduu/nova` 是一个
+Node 启动器，会从 GitHub Releases 下载与包版本和当前平台一致的二进制。支持 macOS universal
+及 Windows x64 / ARM64。
 MCP Registry 名称是 `io.github.bigduu/nova`。
 
 ```sh
@@ -279,7 +277,8 @@ macOS 上产物是 `target/release/nova`，Windows 上是 `target/release/nova.e
 | 途径 | 能用到什么 |
 | --- | --- |
 | [已发布的 v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0)（Homebrew 和 release 压缩包） | 截图、`zoom_region`、OCR、编号标记与 `click_mark`、鼠标键盘输入、含 `ax_read` / `read_ui` / `ax_activate` 的 AX/UIA 操作、`inspect_app`、托管的 `nova mcp`、Nova.app 开发预览版、可选 Chrome DevTools 旁路服务、需逐页配对的 [Chrome 桥](chrome/README.md)、窗口/应用、剪贴板、`batch_actions`（64 步上限 + 结构化失败）、`wait`。 |
-| `master`（开发前沿） | v0.3.0 之后尚未发版的改动 — 需要从源码构建。 |
+| [v0.3.2](https://github.com/bigduu/Nova/releases/tag/v0.3.2) | 新增 `nova live` 和 `nova agent`。共享语义匹配需要兼容的 Bamboo 主机和单独安装的 MiniLM 模型包。 |
+| `master`（开发前沿） | 尚未发版的改动需要从源码构建。 |
 
 Nova.app 仍是**开发预览版**（ad-hoc 签名，未公证）。菜单栏状态和虚拟光标标为**预览**，真机验收尚未完成（[#34](https://github.com/bigduu/Nova/issues/34)、[#70](https://github.com/bigduu/Nova/issues/70)）。
 
@@ -878,7 +877,7 @@ cargo clippy --all-targets
 scripts/test-release-workflow.sh
 ```
 
-当前已发布版本是 **v0.3.0**。创建下一个发布 tag 之前，请确认 tag 与版本号一致。发布 tag
+发布 tag 必须与版本号一致。发布 tag
 必须禁止强制更新；工作流也会按 tag 串行运行，并在第一次上传前重新校验 tag。在所有正式分发关卡
 完成之前，Nova.app 资产必须一直标注为**仅供开发使用（DEVELOPMENT ONLY）**：
 
