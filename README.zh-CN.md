@@ -16,8 +16,7 @@
 - **什么文字都能输入**：键盘输入支持完整 Unicode，包括中文、日文、韩文和 emoji。
 - **优先走无障碍语义的控制（v0.3.0）：** AX 优先的 `ax_read` / `ax_activate`
   （会拒绝过期快照）、上限 64 步并返回结构化失败信息的 `batch_actions`、负责权限的
-  Nova.app（开发预览版），以及可选的 Chrome DevTools 旁路服务。最新发布版：**v0.3.0** —
-  [Releases](https://github.com/bigduu/Nova/releases/tag/v0.3.0)。
+  Nova.app（开发预览版），以及可选的 Chrome DevTools 旁路服务。[最新发布版](https://github.com/bigduu/Nova/releases/latest)。
 
 <p align="center"><img src="docs/demos/browser-checklist.gif" alt="Nova 通过真实的浏览器 MCP 操作勾选两个演示条目并准备审阅。" width="720"></p>
 
@@ -29,12 +28,12 @@
 
 ## 安装
 
-| 平台 | 已发布的 v0.3.0 |
+| 平台 | 安装来源 |
 | --- | --- |
 | macOS 14+（Homebrew） | `brew install bigduu/tap/nova` |
-| macOS 14+（手动） | 从 [Releases](https://github.com/bigduu/Nova/releases/tag/v0.3.0) 下载 `nova-v0.3.0-universal-apple-darwin.tar.gz` |
-| Windows x86_64 | `nova-v0.3.0-x86_64-pc-windows-msvc.zip` |
-| Windows ARM64 | `nova-v0.3.0-aarch64-pc-windows-msvc.zip` |
+| macOS 14+（手动） | 从 [Releases](https://github.com/bigduu/Nova/releases/latest) 下载 `nova-v<version>-universal-apple-darwin.tar.gz` |
+| Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
+| Windows ARM64 | `nova-v<version>-aarch64-pc-windows-msvc.zip` |
 | Linux | 不支持桌面操作（只能做无界面的协议检查） |
 
 **Homebrew（macOS）：**
@@ -49,10 +48,9 @@ nova --version
 权限。用 `which nova` 查看下面配置要填的路径：Apple Silicon 通常是
 `/opt/homebrew/bin/nova`，Intel Mac 通常是 `/usr/local/bin/nova`。
 
-**npm（macOS 和 Windows）：** macOS 上仍然推荐 Homebrew。`@bigduu/nova`（包版本
-0.3.1）是一个 Node 启动器，会下载对应的
-[v0.3.1](https://github.com/bigduu/Nova/releases/tag/v0.3.1) GitHub Release
-二进制：macOS universal，或 Windows x64 / ARM64。它不会安装 Linux 桌面二进制。
+**npm（macOS 和 Windows）：** macOS 上仍然推荐 Homebrew。`@bigduu/nova` 是一个
+Node 启动器，会从 GitHub Releases 下载与包版本和当前平台一致的二进制。支持 macOS universal
+及 Windows x64 / ARM64。
 MCP Registry 名称是 `io.github.bigduu/nova`。
 
 ```sh
@@ -702,7 +700,7 @@ cargo clippy --all-targets
 scripts/test-release-workflow.sh
 ```
 
-当前已发布版本是 **v0.3.0**。创建下一个发布 tag 之前，请确认 tag 与版本号一致。发布 tag
+发布 tag 必须与版本号一致。发布 tag
 必须禁止强制更新；工作流也会按 tag 串行运行，并在第一次上传前重新校验 tag。在所有正式分发关卡
 完成之前，Nova.app 资产必须一直标注为**仅供开发使用（DEVELOPMENT ONLY）**：
 
