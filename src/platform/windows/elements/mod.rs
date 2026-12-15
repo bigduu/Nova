@@ -27,6 +27,7 @@ mod actions;
 pub(crate) mod automation;
 mod discover;
 mod handle;
+pub mod live;
 mod snapshot;
 
 pub use handle::WinElementHandle;

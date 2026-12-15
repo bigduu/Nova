@@ -35,6 +35,9 @@
 mod attrs;
 mod discover;
 mod geometry;
+mod search;
+pub(crate) use attrs::process_is_trusted;
+pub(crate) use search::Search;
 mod hittest;
 mod model;
 mod semantic;
@@ -62,6 +65,7 @@ pub(crate) mod webclick;
 pub use actions::{ax_click, ax_focus, ax_set_value};
 pub use discover::{actionable_elements, collect_actionable};
 pub use model::{raise_app, web_area_origin, web_click_point, AxHandle, CachedElement, UiElement};
+pub use target::{focused_text_window, press_window_button};
 pub use warmth::{warmer, TreeWarmer};
 
 use crate::platform::{
