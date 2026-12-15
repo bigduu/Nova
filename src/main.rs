@@ -6,6 +6,8 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 mod agent;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod bamboo;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod live;
 
 /// Nova — Computer Use MCP Server
 ///
@@ -155,6 +157,10 @@ enum Commands {
     /// Plan a task using native desktop and connected Bamboo MCP tools.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Agent(agent::Options),
+
+    /// Plan a web search or operate one window via Bamboo (preview by default).
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    Live(live::Options),
 
     /// Inspect or explicitly install the independent Nova.app (macOS only).
     App {
@@ -328,6 +334,14 @@ fn main() -> Result<()> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     if let Some(Commands::Agent(options)) = cli.command {
         let result = run_desktop_service(&runtime, agent::run(options));
+        runtime.shutdown_background();
+        return result;
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if let Some(Commands::Live(options)) = cli.command {
+        let result = run_desktop_service(&runtime, live::run(options));
+        // A takeover may cancel a pending terminal read. Never wait on stdin at exit.
         runtime.shutdown_background();
         return result;
     }
