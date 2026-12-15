@@ -917,8 +917,12 @@ fn connect_or_spawn() -> Result<Conn, AttemptError> {
     let sock = socket_path();
     let deadline = Instant::now() + CONNECT_BUDGET;
     let mut spawned = false;
+    let mut startup_connection = None;
     loop {
-        match UnixStream::connect(&sock) {
+        let connection = startup_connection
+            .take()
+            .map_or_else(|| UnixStream::connect(&sock), Ok);
+        match connection {
             Ok(s) => {
                 let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
                 let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
@@ -989,8 +993,9 @@ fn connect_or_spawn() -> Result<Conn, AttemptError> {
                     )));
                 }
                 if !spawned {
-                    spawn_daemon().map_err(Fatal)?;
+                    startup_connection = spawn_daemon(&sock).map_err(Fatal)?;
                     spawned = true;
+                    continue;
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -1000,7 +1005,7 @@ fn connect_or_spawn() -> Result<Conn, AttemptError> {
 
 /// Spawn the daemon, detached into its own session so terminal signals to the
 /// spawning nova never reach it. Children are reaped lazily on later spawns.
-fn spawn_daemon() -> Result<(), String> {
+fn spawn_daemon(sock: &std::path::Path) -> Result<Option<UnixStream>, String> {
     static SPAWNED: OnceLock<Mutex<Vec<Child>>> = OnceLock::new();
     let registry = SPAWNED.get_or_init(|| Mutex::new(Vec::new()));
     if let Ok(mut v) = registry.lock() {
@@ -1040,9 +1045,14 @@ fn spawn_daemon() -> Result<(), String> {
     // (exit 0 — benign, another daemon is serving), or a binary that cannot run
     // `--capture-daemon` at all (e.g. a test harness without NOVA_CAPTURE_BIN)
     // — FATAL, because retrying/escalating can never produce a daemon.
-    std::thread::sleep(Duration::from_millis(250));
-    if let Ok(Some(status)) = child.try_wait() {
-        if !status.success() {
+    // Keep the early-exit check, but hand a ready connection to the normal
+    // protocol/build/permission handshake as soon as the socket accepts it.
+    let deadline = Instant::now() + Duration::from_millis(250);
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            if status.success() {
+                return Ok(None);
+            }
             return Err(format!(
                 "capture daemon ({}) exited immediately ({status}) — either this binary \
                  doesn't support --capture-daemon (when embedding or testing, point \
@@ -1051,10 +1061,15 @@ fn spawn_daemon() -> Result<(), String> {
                 exe.display()
             ));
         }
-    } else if let Ok(mut v) = registry.lock() {
-        v.push(child);
+        let connected = UnixStream::connect(sock).ok();
+        if connected.is_some() || Instant::now() >= deadline {
+            if let Ok(mut v) = registry.lock() {
+                v.push(child);
+            }
+            return Ok(connected);
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
-    Ok(())
 }
 
 /// True if `pid` is currently a live `--capture-daemon` process — guards the

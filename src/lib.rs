@@ -21,6 +21,8 @@ pub mod chrome_devtools;
 pub mod display;
 pub mod error;
 pub mod platform;
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+pub mod search;
 pub mod server;
 pub mod tools;
 pub mod types;
