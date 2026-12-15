@@ -46,13 +46,15 @@ nova agent --mcp-server calendar --execute "List tomorrow's meetings"
 ```
 
 Replace `calendar` with the server ID shown by the listing. The filter excludes
-all other tools, including local controls. The client uses the same Bamboo
-model selection as Live. Planning sends the task, local time, platform and
+all other tools, including local controls. Select an admitted DeepSeek V4.1 Flash model in Bamboo Vision, or use
+`--model` to require another exact catalog ID. Planning sends the task, local time, platform and
 tool definitions to the model. The default preview stops at the first proposal.
 With `--execute`, review each tool and its arguments before typing `yes`.
 This authorizes both execution and returning the result to the model. Window
 titles, calendar data and other private content may be included. Only connect
 trusted servers. MCP tools can change data. Press Return to decline.
+Agent stops on MCP image results. Check the tool before retrying, since
+the approved action may already have run.
 
 The agent refreshes the catalog between calls. A local activation requires a
 fresh semantic read and another read of the same window before completion.

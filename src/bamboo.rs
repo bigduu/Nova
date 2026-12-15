@@ -89,10 +89,19 @@ impl Host {
             payload["tool_name"] == alias && payload["success"] == true,
             "Bamboo tool failed or returned a different identity"
         );
-        Ok(payload["result"]
-            .as_str()
-            .context("invalid tool result")?
-            .to_owned())
+        let text = payload["result"].as_str().context("invalid tool result")?;
+        // Older hosts may omit the images field and leave only MCP's
+        // placeholder. Neither form is a complete result for this text agent.
+        let text_only = match payload.get("images") {
+            None | Some(Value::Null) => true,
+            Some(Value::Array(images)) => images.is_empty(),
+            Some(_) => false,
+        };
+        ensure!(
+            text_only && !text.contains("[image returned:"),
+            "Nova Agent does not support MCP image results. Check the tool before retrying."
+        );
+        Ok(text.to_owned())
     }
 }
 

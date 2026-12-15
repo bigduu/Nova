@@ -50,6 +50,17 @@ pub fn perform(
             let root = uia.ElementFromHandle(hwnd).map_err(failed)?;
             let walker = uia.RawViewWalker().map_err(failed)?;
             let focused = || {
+                // Windowless edits (WPF, Chromium) share an HWND with
+                // their host. UIA can identify the actual focused child.
+                let focus = uia.GetFocusedElement().map_err(failed)?;
+                if focus.CurrentProcessId().map_err(failed)? == pid {
+                    if !focus.CurrentHasKeyboardFocus().map_err(failed)?.as_bool() {
+                        return Err("UIA focus changed".to_owned());
+                    }
+                    return Ok((focus, true));
+                }
+                // Approval can leave the terminal in front. Only a native
+                // edit with its own retained focus HWND can work then.
                 let mut info = GUITHREADINFO {
                     cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
                     ..Default::default()
@@ -58,11 +69,14 @@ pub fn perform(
                 if info.hwndFocus.0.is_null() {
                     return Err("no focused control in target thread".to_owned());
                 }
-                uia.ElementFromHandle(info.hwndFocus).map_err(failed)
+                Ok((
+                    uia.ElementFromHandle(info.hwndFocus).map_err(failed)?,
+                    false,
+                ))
             };
-            let mut element = match input {
+            let (mut element, had_uia_focus) = match input {
                 Input::Click(x, y, _) | Input::Scroll(x, y, _) => {
-                    uia.ElementFromPoint(POINT { x, y }).map_err(failed)?
+                    (uia.ElementFromPoint(POINT { x, y }).map_err(failed)?, false)
                 }
                 Input::Type(_) => focused()?,
             };
@@ -145,15 +159,20 @@ pub fn perform(
                             return Err("expected a focused non-password edit control".into());
                         }
                         let field = value_pattern(&el).map_err(failed)?;
-                        check()?;
-                        if !uia
-                            .CompareElements(&el, &focused()?)
-                            .map_err(failed)?
-                            .as_bool()
-                            || field.CurrentIsReadOnly().map_err(failed)?.as_bool()
+                        if field.CurrentIsReadOnly().map_err(failed)?.as_bool()
                             || !field.CurrentValue().map_err(failed)?.is_empty()
                         {
                             return Err("expected an empty focused writable field".into());
+                        }
+                        check()?;
+                        let (current, has_uia_focus) = focused()?;
+                        if had_uia_focus != has_uia_focus
+                            || !uia
+                                .CompareElements(&el, &current)
+                                .map_err(failed)?
+                                .as_bool()
+                        {
+                            return Err("focused edit changed".into());
                         }
                         return field.SetValue(&BSTR::from(text)).map_err(failed);
                     }

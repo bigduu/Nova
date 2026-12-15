@@ -14,6 +14,7 @@ struct Trace {
     discoveries: usize,
     plans: Vec<Value>,
     calls: Vec<Value>,
+    tool_payload: Option<Value>,
 }
 
 fn call() -> Value {
@@ -55,8 +56,9 @@ async fn fixture(
         }))
         .route("/api/v1/tools/execute",post(move|headers:HeaderMap,Json(body):Json<Value>|async move{
             assert_eq!(headers["x-bamboo-mcp-alias"],ALIAS);
-            invoke.lock().unwrap().calls.push(body);
-            let payload=json!({"tool_name":ALIAS,"success":success,"result":"Room 72"});
+            let mut trace=invoke.lock().unwrap();
+            trace.calls.push(body);
+            let payload=trace.tool_payload.take().unwrap_or_else(||json!({"tool_name":ALIAS,"success":success,"result":"Room 72"}));
             Json(json!({"result":payload.to_string()}))
         }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -97,6 +99,29 @@ async fn new_service_discovered_and_confirmed_result_reaches_model() {
     assert!(!log.plans[0].to_string().contains(ALIAS));
     assert_eq!(log.plans[1]["history"][0]["result"], "Room 72");
     assert_eq!(log.plans[1]["remaining_calls"], 0);
+}
+
+#[tokio::test]
+async fn image_results_stop_before_another_model_turn_or_tool_call() {
+    let image = json!({"mime_type":"image/png", "data":"AA=="});
+    for mut payload in [
+        json!({"result":"Room 72","images":[image]}),
+        json!({"result":"","images":[image]}),
+        json!({"result":"[image returned: image/png]"}),
+    ] {
+        let (mut opts, trace) = fixture(vec![call(), done()], false, true).await;
+        opts.max_steps = 2;
+        payload["tool_name"] = json!(ALIAS);
+        payload["success"] = json!(true);
+        trace.lock().unwrap().tool_payload = Some(payload);
+        let err = session(&opts, &b"yes\nyes\n"[..]).await.unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("does not support MCP image results"));
+        let log = trace.lock().unwrap();
+        assert_eq!(log.calls.len(), 1);
+        assert_eq!(log.plans.len(), 1);
+    }
 }
 
 #[tokio::test]
