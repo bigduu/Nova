@@ -69,7 +69,7 @@ jobs:
       github.ref == 'refs/heads/master' && needs.verify.outputs.missing == 'true' &&
       (inputs.operation == 'publish' || inputs.operation == 'activate')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment: npm-plugin
     permissions:
       id-token: write
@@ -104,17 +104,26 @@ jobs:
               ($new | stable) > ($old | stable)'
           fi
           npm publish ./plugin.tgz --ignore-scripts --access public --provenance --tag "$tag"
-          curl -fsS --retry 6 --retry-all-errors --retry-delay 5 \
-            "$NPM_CONFIG_REGISTRY/$package/-/nova-plugin-$VERSION.tgz" -o published.tgz
-          echo "$EXPECTED  published.tgz" | sha256sum -c -
-          for _ in {1..12}; do
-            current=$(npm view "$package" dist-tags --json --prefer-online)
-            if jq -e --arg tag "$tag" --arg v "$VERSION" '.[$tag] == $v' <<<"$current"; then
+          # npm can acknowledge publication minutes before the CDN and tags
+          # converge. Retry only reads, sharing one deadline across both.
+          deadline=$((SECONDS + 540))
+          verified=false
+          while (( SECONDS < deadline )); do
+            if [[ "$verified" == false ]] && curl -fsS --connect-timeout 10 --max-time 30 \
+              "$NPM_CONFIG_REGISTRY/$package/-/nova-plugin-$VERSION.tgz" -o published.tgz; then
+              echo "$EXPECTED  published.tgz" | sha256sum -c - || exit 1
+              verified=true
+            fi
+            if [[ "$verified" == true ]] && \
+              current=$(npm view "$package" dist-tags --json --prefer-online --fetch-retries=0 --fetch-timeout=15000) && \
+              jq -e --arg tag "$tag" --arg v "$VERSION" '.[$tag] == $v' <<<"$current"; then
               if [[ "$OPERATION" == activate ]]; then
                 [[ $(jq -r '.latest' <<<"$current") == "$previous" ]] || exit 1
               fi
               exit 0
             fi
-            sleep 5
+            echo "Waiting for npm to serve $package@$VERSION and $tag"
+            sleep 10
           done
+          echo "::error::npm accepted $package@$VERSION but verification timed out (tarball verified=$verified)"
           exit 1
