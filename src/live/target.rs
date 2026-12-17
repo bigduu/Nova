@@ -28,7 +28,7 @@ impl Target {
     // Quoted targets are exact. Never weaken them to a similarity lookup.
     pub fn from_request(goal: &str, text: &str) -> Result<Self> {
         ensure!(
-            !goal.contains(['"', '“', '”']) && goal.contains(text) && short_label(text),
+            !goal.contains(['"', '“', '”']) && short_label(text) && contains_label(goal, text),
             "expected a short unquoted button label from the request"
         );
         Ok(Self::Match(text.to_owned()))
@@ -84,6 +84,25 @@ impl Controls {
             .map(|(label, _, _)| label.clone())
             .collect()
     }
+}
+
+// A substring like "connect" inside "disconnect" reverses intent. Keep
+// boundaries for space-delimited words while permitting adjacent Han text.
+fn contains_label(goal: &str, text: &str) -> bool {
+    let word = |c: char| {
+        (c.is_alphanumeric() || c == '_')
+            && !matches!(c, '\u{3400}'..='\u{9fff}' | '\u{20000}'..='\u{323af}')
+    };
+    let joined = |a: Option<char>, b: Option<char>| a.is_some_and(word) && b.is_some_and(word);
+    goal.match_indices(text).any(|(i, _)| {
+        let before = &goal[..i];
+        let after = &goal[i + text.len()..];
+        !joined(before.chars().next_back(), text.chars().next())
+            && !joined(text.chars().next_back(), after.chars().next())
+            && !["取消", "禁止", "不要", "别", "勿"]
+                .iter()
+                .any(|prefix| before.trim_end().ends_with(prefix))
+    })
 }
 
 // Keep this fast path deliberately narrow. Multi-step language goes to the

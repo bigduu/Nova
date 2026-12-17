@@ -278,7 +278,16 @@ fn local_targets_are_short_verbatim_labels_and_never_weaken_quotes() {
     ] {
         assert!(Target::simple(goal).is_none(), "{goal}");
     }
-    assert!(Target::from_request("点击搜索", "发送").is_err());
+    for (goal, text) in [
+        ("点击搜索", "发送"),
+        ("Please disconnect", "connect"),
+        ("unsubscribe", "subscribe"),
+        ("StartDemo", "Start"),
+        ("取消订阅", "订阅"),
+        ("按保存", "保存"),
+    ] {
+        assert_eq!(Target::from_request(goal, text).is_ok(), goal == "按保存");
+    }
     assert!(Target::from_request("点击“搜索”", "搜索").is_err());
 }
 
