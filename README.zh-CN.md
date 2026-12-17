@@ -310,6 +310,7 @@ macOS 上产物是 `target/release/nova`，Windows 上是 `target/release/nova.e
 | 途径 | 能用到什么 |
 | --- | --- |
 | [已发布的 v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0)（Homebrew 和 release 压缩包） | 截图、`zoom_region`、OCR、编号标记与 `click_mark`、鼠标键盘输入、含 `ax_read` / `read_ui` / `ax_activate` 的 AX/UIA 操作、`inspect_app`、托管的 `nova mcp`、Nova.app 开发预览版、可选 Chrome DevTools 旁路服务、需逐页配对的 [Chrome 桥](chrome/README.md)、窗口/应用、剪贴板、`batch_actions`（64 步上限 + 结构化失败）、`wait`。 |
+| [v0.3.4](https://github.com/bigduu/Nova/releases/tag/v0.3.4) | 对插件发布信息签名，Bamboo 可独立验证 npm 更新。 |
 | [v0.3.3](https://github.com/bigduu/Nova/releases/tag/v0.3.3) | 支持跨页按钮流式规划、复用经核验的 Jiandu 流程，Agent 激活控件后可少用一次模型请求来复查。 |
 | [v0.3.2](https://github.com/bigduu/Nova/releases/tag/v0.3.2) | 新增 `nova live` 和 `nova agent`。共享语义匹配需要兼容的 Bamboo 主机和单独安装的 MiniLM 模型包。 |
 | `master`（开发前沿） | 尚未发版的改动需要从源码构建。 |
