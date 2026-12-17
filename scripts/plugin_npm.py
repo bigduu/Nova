@@ -133,17 +133,38 @@ def assemble(version, assets, fetch=download):
             raise ValueError('Signed platform digest mismatch')
         name = 'nova.exe' if platform == 'windows' else 'nova'
         files[f'bin/{platform}/{name}'] = binary(data, platform, name)
+    receipt = f'nova-plugin-v{version}.release.json'
+    if receipt in assets or receipt + '.sig' in assets:
+        payload, sig = asset(receipt), asset(receipt + '.sig')
+        verify_signature(payload, sig, key.read_text().strip().splitlines()[-1])
+        if json.loads(payload) != {
+            'id': 'nova', 'schema': 'bamboo-plugin-release/v1', 'version': version,
+            'sha256': digest, 'manifest_sha256': hashlib.sha256(files['plugin.json']).hexdigest(),
+            'executable_sha256': {path.split('/')[1]: hashlib.sha256(data).hexdigest()
+                                  for path, data in files.items() if path.startswith('bin/')},
+            'app_sha256': assets[f'nova-v{version}-universal-apple-darwin-development-app.zip'].removeprefix('sha256:'),
+        }:
+            raise ValueError('Release metadata differs from signed package')
+        files['bamboo-release.json'] = payload
+        files['bamboo-release.json.sig'] = sig
     print(f'Signed bundle sha256 {digest}')
     return files
 
 
-def metadata(version):
-    return {
+def metadata(version, files):
+    result = {
         'name': NAME, 'version': version, 'license': 'MIT',
         'description': 'Nova plugin for Bamboo',
         'repository': {'type': 'git', 'url': f'git+{HOME}.git'},
         'homepage': HOME,
     }
+
+    if 'bamboo-release.json' in files:
+        result['bambooRelease'] = {
+            'payload': files['bamboo-release.json'].decode(),
+            'signature': files['bamboo-release.json.sig'].decode().strip(),
+        }
+    return result
 
 
 def check_package(data, version, files):
@@ -151,7 +172,7 @@ def check_package(data, version, files):
     executables = {path for path in paths if path.startswith('package/bin/')}
     actual = tar_files(data, paths | {'package/package.json'}, MAX_BINARY, executables)
     manifest = json.loads(actual.pop('package/package.json'))
-    expected = metadata(version)
+    expected = metadata(version, files)
     if version == '0.3.1' and manifest != expected:
         # Bamboo published this immutable first version before the repo handoff.
         expected['repository']['url'] = 'git+https://github.com/bigduu/Bamboo-agent.git'
@@ -162,7 +183,7 @@ def check_package(data, version, files):
 def pack(version, files):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / 'package.json').write_text(json.dumps(metadata(version), indent=2) + '\n')
+        (root / 'package.json').write_text(json.dumps(metadata(version, files), indent=2) + '\n')
         for path, data in files.items():
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -197,6 +218,8 @@ def prepare(version, operation, commit=''):
     if operation == 'activate' and not published(registry, version, files):
         raise ValueError('Activation requires the original npm release')
     missing = not published(registry, target, files)
+    if missing and operation == 'publish' and 'bamboo-release.json' not in files:
+        raise ValueError('New stable packages require signed release metadata')
     digest = hashlib.sha256(data).hexdigest()
     print(f'{NAME}@{target} sha256 {digest}, missing={missing}')
     Path('plugin.tgz').write_bytes(data)

@@ -60,6 +60,13 @@ def assemble(assets):
 
 
 class Tests(unittest.TestCase):
+    def test_new_stable_upload_requires_signed_metadata(self):
+        with patch.object(plugin, 'release_assets'), patch.object(plugin, 'assemble', return_value={}), \
+                patch.object(plugin, 'pack', return_value=b'package'), \
+                patch.object(plugin, 'download', return_value=json.dumps({'name': plugin.NAME, 'versions': {}})):
+            with self.assertRaisesRegex(ValueError, 'signed release metadata'):
+                plugin.prepare('2.7.10', 'publish')
+
     def test_invalid_inputs(self):
         for version in ['v0.3.1', '0.3.1-beta', '../1.2.3', '0.3.1\nx', '00.3.1']:
             with self.assertRaises(ValueError):
@@ -80,6 +87,29 @@ class Tests(unittest.TestCase):
                 assemble(assets)
             assets['nova-plugin-v0.3.1.tar.gz'] += b'changed'
             with self.assertRaisesRegex(ValueError, 'Bundle checksum'):
+                assemble(assets)
+
+    def test_signed_release_metadata_is_bound_to_executables_and_app(self):
+        assets = fixture()
+        name = 'nova-plugin-v0.3.1.release.json'
+        assets['nova-v0.3.1-universal-apple-darwin-development-app.zip'] = b'app'
+        digest = lambda data: hashlib.sha256(data).hexdigest()
+        with patch.object(plugin, 'verify_signature'):
+            files = assemble(assets)
+            payload = {
+                'id': 'nova', 'version': '0.3.1', 'schema': 'bamboo-plugin-release/v1',
+                'sha256': digest(files['bundle.tar.gz']), 'manifest_sha256': digest(files['plugin.json']),
+                'executable_sha256': {'macos': digest(b'macos'), 'windows': digest(b'windows')},
+                'app_sha256': digest(b'app'),
+            }
+            assets[name] = json.dumps(payload).encode()
+            assets[name + '.sig'] = b'a' * 128
+            proof = plugin.metadata('0.3.1', assemble(assets))['bambooRelease']
+            self.assertEqual(json.loads(proof['payload']), payload)
+            self.assertEqual(proof['signature'], 'a' * 128)
+            payload['executable_sha256']['windows'] = '0' * 64
+            assets[name] = json.dumps(payload).encode()
+            with self.assertRaisesRegex(ValueError, 'Release metadata'):
                 assemble(assets)
 
     def test_package_and_retries(self):
