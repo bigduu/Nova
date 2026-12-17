@@ -72,6 +72,8 @@ jobs:
       commit: ${{ needs.release-meta.outputs.commit }}
       sha256: ${{ steps.pkg.outputs.sha256 }}
       asset: ${{ steps.pkg.outputs.asset }}
+      executable_sha256: ${{ steps.pkg.outputs.executable_sha256 }}
+      app_sha256: ${{ steps.app_pkg.outputs.app_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -130,6 +132,7 @@ jobs:
           echo "$SHA  $ASSET" > "$ASSET.sha256"
           echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "executable_sha256=$(shasum -a 256 nova | awk '{print $1}')" >> "$GITHUB_OUTPUT"
           echo "Built $ASSET — sha256 $SHA"
 
       - name: Package Nova.app development preview
@@ -138,6 +141,7 @@ jobs:
           VERSION="${{ needs.release-meta.outputs.version }}"
           APP_ASSET="nova-v${VERSION}-universal-apple-darwin-development-app.zip"
           packaging/macos/package-development-app.sh nova "$VERSION" app-dist
+          echo "app_sha256=$(shasum -a 256 "app-dist/$APP_ASSET" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
           echo "asset=app-dist/$APP_ASSET" >> "$GITHUB_OUTPUT"
 
       # A force-moved tag between release-meta and this fresh full checkout is
@@ -447,6 +451,17 @@ jobs:
             exit 1
           fi
 
+          set -euo pipefail
+          RECEIPT="dist/nova-plugin-v${VERSION}.release.json"
+          WIN_SHA=$(unzip -p "dist/nova-v${VERSION}-x86_64-pc-windows-msvc.zip" nova.exe | sha256sum | awk '{print $1}')
+          jq -cn --arg version "$VERSION" --arg win "$WIN_SHA" \
+            --arg mac "${{ needs.build.outputs.executable_sha256 }}" --arg app "${{ needs.build.outputs.app_sha256 }}" \
+            --arg bundle "$(sha256sum "$BUNDLE" | awk '{print $1}')" \
+            --arg manifest "$(sha256sum dist/nova-plugin/plugin.json | awk '{print $1}')" \
+            '{schema:"bamboo-plugin-release/v1",id:"nova",version:$version,sha256:$bundle,
+              manifest_sha256:$manifest,executable_sha256:{macos:$mac,windows:$win},app_sha256:$app}' > "$RECEIPT"
+          jq -e '[.sha256,.manifest_sha256,.executable_sha256[],.app_sha256] | all(test("^[0-9a-f]{64}$"))' "$RECEIPT"
+          openssl pkeyutl -sign -inkey signing_key.pem -rawin -in "$RECEIPT" | xxd -p -c 256 > "$RECEIPT.sig"
           echo "signed=true" >> "$GITHUB_OUTPUT"
           echo "Signed $BUNDLE -> ${BUNDLE}.sig (128 hex chars)"
 
@@ -473,6 +488,9 @@ jobs:
             rm -f pub.der pub.pem sig.bin
             exit 1
           fi
+          RECEIPT="dist/nova-plugin-v${{ steps.manifest.outputs.version }}.release.json"
+          xxd -r -p "$RECEIPT.sig" > sig.bin
+          openssl pkeyutl -verify -pubin -inkey pub.pem -rawin -in "$RECEIPT" -sigfile sig.bin
           rm -f pub.der pub.pem sig.bin
           echo "Self-verify OK: bundle signature matches packaging/plugin/signing-key.pub"
 
@@ -500,6 +518,8 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/nova-plugin-v${{ steps.manifest.outputs.version }}.tar.gz.sig
+            dist/nova-plugin-v${{ steps.manifest.outputs.version }}.release.json
+            dist/nova-plugin-v${{ steps.manifest.outputs.version }}.release.json.sig
 
   # workflow_dispatch works with GITHUB_TOKEN. Only the master workflow
   # receives OIDC, independently of the optional CLI npm and Homebrew jobs.
