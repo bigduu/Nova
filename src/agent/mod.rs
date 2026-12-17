@@ -95,7 +95,7 @@ struct Verification {
     owner: String,
 }
 
-// Native format_ax_snapshot emits the generation and PID/app before any
+// Native format_ax_snapshot emits the generation and PID/window ID/app before any
 // node text. Window title and document URL can change during navigation.
 fn native_identity(snapshot: &str) -> Result<(&str, &str)> {
     let (generation, header) = snapshot
@@ -112,9 +112,13 @@ fn native_identity(snapshot: &str) -> Result<(&str, &str)> {
         .filter(|owner| {
             owner
                 .split_once(",app=\"")
-                .is_some_and(|(pid, _)| pid.parse::<i32>().is_ok_and(|pid| pid > 0))
+                .and_then(|(identity, _)| identity.split_once(",window_id="))
+                .is_some_and(|(pid, window)| {
+                    pid.parse::<i32>().is_ok_and(|pid| pid > 0)
+                        && window.parse::<u64>().is_ok_and(|id| id > 0)
+                })
         })
-        .context("missing native snapshot owner")?;
+        .context("missing native snapshot owner or stable window ID")?;
     Ok((generation, owner))
 }
 
@@ -168,7 +172,7 @@ impl Verification {
         let (generation, owner) = native_identity(result)?;
         ensure!(
             generation != self.generation && owner == self.owner,
-            "stale verification or changed application, result withheld"
+            "stale verification or changed window, result withheld"
         );
         Ok(())
     }

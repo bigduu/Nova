@@ -32,7 +32,7 @@ macOS/Windows desktop control or model reasoning. The reproduction notes explain
 the `--npx` adapter and isolated browser.
 
 
-## Nova Agent on macOS and Windows (v0.3.2 preview)
+## Nova Agent on macOS and Windows (v0.3.3 preview)
 
 Use `nova agent --list-tools` to inspect the local semantic controls and Bamboo's
 published MCP tools. Listing requires a running Bamboo host and skips inference.
@@ -59,14 +59,14 @@ The agent refreshes the catalog between calls. When proposing a native
 `ax_activate`, it prepares a verification read with the same window selector,
 filters and limits as the previous `ax_read`. After a successful activation
 it asks for separate approval of that read without another planning request.
-It withholds stale snapshots and results from a different application or process.
+Activation requires a stable window ID. Nova withholds stale snapshots and results from a different window, application or process.
 The default limit is six calls. A timeout can leave an action in flight.
 Check the target before retrying. Calendar and weather data depend on an
 authorized tool or accessible desktop content. Use the matching Bamboo source
 build for direct loopback MCP execution. An older host may list a tool and
 return HTTP 404 on execution.
 
-## Nova Live on macOS and Windows (v0.3.2 preview)
+## Nova Live on macOS and Windows (v0.3.3 preview)
 
 With `--window`, Live selects a route automatically. Omit `--execute` for preview.
 
@@ -389,6 +389,7 @@ unrelated project. The npm package is `@bigduu/nova` (see above).
 | Path | What you get |
 | --- | --- |
 | [Published v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0) (Homebrew and release archives) | Screenshots, `zoom_region`, OCR, numbered marks with `click_mark`, mouse/keyboard input, AX/UIA actions including `ax_read` / `read_ui` / `ax_activate`, `inspect_app`, managed `nova mcp`, Nova.app development preview, optional Chrome DevTools sidecar, consent-based [Chrome bridge](chrome/README.md), windows/apps, clipboard, `batch_actions` (64-step limit + structured failure), `wait`. |
+| [v0.3.3](https://github.com/bigduu/Nova/releases/tag/v0.3.3) | Adds streaming button plans across pages, verified Jiandu routines and a separate Agent verification step without another planning request. |
 | [v0.3.2](https://github.com/bigduu/Nova/releases/tag/v0.3.2) | Adds `nova live` and `nova agent`. Shared semantic matching requires a compatible Bamboo host and a separate MiniLM pack. |
 | `master` (tip of development) | Build from source for unreleased work. |
 
@@ -810,7 +811,7 @@ Use the app archive and connector from the same release.
 
 ```sh
 nova app status
-nova app install --archive /absolute/path/to/nova-v0.3.2-universal-apple-darwin-development-app.zip \
+nova app install --archive /absolute/path/to/nova-v0.3.3-universal-apple-darwin-development-app.zip \
   --sha256 <64-hex-digits-from-a-trusted-release-or-catalogue>
 ```
 

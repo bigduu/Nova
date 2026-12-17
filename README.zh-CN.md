@@ -26,7 +26,7 @@
 真实的 MCP 调用）。它在 Linux 上录制，因此不代表 macOS/Windows 原生桌面操作，不包含模型
 推理，也不是发布版二进制。复现说明里解释了 `--npx` 适配器和隔离浏览器的用法。
 
-## Nova Agent（macOS 和 Windows v0.3.2 预览）
+## Nova Agent（macOS 和 Windows v0.3.3 预览）
 
 运行 `nova agent --list-tools` 查看本机语义操作和 Bamboo 已发布的 MCP 工具。
 列出工具需要启动 Bamboo，无需调用模型。接入日历服务后可以尝试以下指令。
@@ -46,12 +46,12 @@ nova agent --mcp-server calendar --execute "List tomorrow's meetings"
 
 每步后都会刷新工具列表。准备激活本机控件时，Nova 会沿用上一次 `ax_read` 的窗口选择词、
 筛选条件和读取上限，提前准备复查。激活成功后直接请你单独确认复查，省去一次模型规划。
-快照没有更新、应用或进程发生变化时，复查结果不会发给模型。
+只有能识别窗口 ID 时才可激活。快照没有更新、应用、进程或窗口 ID 发生变化时，复查结果不会发给模型。
 默认最多调用 6 次。超时后操作可能还在进行，重试前请先检查目标状态。
 日程和天气取决于已授权的工具或可读的桌面内容。请配套使用支持本机 MCP 调用的
 Bamboo 源码版本，旧版本可能列得出工具，执行时返回 HTTP 404。
 
-## Nova Live（macOS 和 Windows v0.3.2 预览）
+## Nova Live（macOS 和 Windows v0.3.3 预览）
 
 指定 `--window` 时，Live 默认按以下顺序选择操作方式。省略 `--execute` 只预览。
 
@@ -304,6 +304,7 @@ macOS 上产物是 `target/release/nova`，Windows 上是 `target/release/nova.e
 | 途径 | 能用到什么 |
 | --- | --- |
 | [已发布的 v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0)（Homebrew 和 release 压缩包） | 截图、`zoom_region`、OCR、编号标记与 `click_mark`、鼠标键盘输入、含 `ax_read` / `read_ui` / `ax_activate` 的 AX/UIA 操作、`inspect_app`、托管的 `nova mcp`、Nova.app 开发预览版、可选 Chrome DevTools 旁路服务、需逐页配对的 [Chrome 桥](chrome/README.md)、窗口/应用、剪贴板、`batch_actions`（64 步上限 + 结构化失败）、`wait`。 |
+| [v0.3.3](https://github.com/bigduu/Nova/releases/tag/v0.3.3) | 支持跨页按钮流式规划、复用经核验的 Jiandu 流程，Agent 激活控件后可少用一次模型请求来复查。 |
 | [v0.3.2](https://github.com/bigduu/Nova/releases/tag/v0.3.2) | 新增 `nova live` 和 `nova agent`。共享语义匹配需要兼容的 Bamboo 主机和单独安装的 MiniLM 模型包。 |
 | `master`（开发前沿） | 尚未发版的改动需要从源码构建。 |
 

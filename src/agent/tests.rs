@@ -215,7 +215,7 @@ fn approval_shows_only_the_exact_actionable_control_and_escapes_untrusted_text()
 fn snapshot(generation: u32, pid: u32, title: &str) -> String {
     format!(
         "capability=ax:read snapshot_id=\"ax-1-{generation}\" mode=interactive coverage=complete truncated=false \
-         target={{pid={pid},app=\"My App\",window=\"{title}\"}} shown=1/1\n[n1 mark=1] Next"
+         target={{pid={pid},window_id=7,app=\"My App\",window=\"{title}\"}} shown=1/1\n[n1 mark=1] Next"
     )
 }
 
@@ -290,6 +290,11 @@ async fn verification_remaps_only_the_unchanged_native_tool_and_matching_generat
     let mut read = json!({"arguments":{"window":"My App"}, "result":snapshot(1,42,"Before")});
     let mut args = json!({"snapshot_id":"ax-1-1","node_id":"n1"});
     let plan = Verification::prepare(tool.clone(), &read, args.as_object().unwrap()).unwrap();
+    let after = snapshot(2, 42, "After");
+    plan.check(&after).unwrap();
+    for changed in ["window_id=8,", "window_id=0,", ""] {
+        assert!(plan.check(&after.replace("window_id=7,", changed)).is_err());
+    }
     catalog.swap(0, 1);
     assert!(matches!(
         plan.proposal(&catalog),

@@ -42,6 +42,13 @@ connector to the separately installed **Nova.app**; on Windows it runs the
 ordinary stdio server. The optional Chrome DevTools server keeps its separate
 `chrome-devtools` entrypoint.
 
+## Planning across pages
+
+Connected clients receive guidance to plan by label, verify the previous result
+and resolve the next control from a fresh read. The signed preset and skill
+carry the same guidance. The interactive `nova live --stream` and `nova agent`
+commands need a terminal. MCP clients use the advertised read and activation tools.
+
 ## Optional Chrome DevTools server
 
 `nova-chrome-devtools` runs `nova chrome-devtools`, which transparently
