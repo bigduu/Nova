@@ -165,6 +165,15 @@ nova live --window Demo --local-only --expect "Demo Complete" --jiandu /path/to/
 - `--similar-routines` also stores a MiniLM vector for a short goal. Use it when learning and searching. A similar goal in the same app, window selector and status can suggest a sequence. Check the entire proposal and type `reuse` before the individual confirmations. Similarity can miss negation. MiniLM uses the configured shared session or the local pack as described below.
 - The directory `nova-routines-v1` contains readable button labels, hashed identifiers and optional vectors. Treat them as private. Nova keeps screenshots, typed values and raw goals out of this store. An unavailable store disables reuse. Ordinary planning may then contact Bamboo unless you pass `--local-only`. A replay that lacks native proof stops without uploading a screenshot.
 
+With MiniLM available, `--stream` can resolve short requests like `点击搜索`
+against an English Search button without a large-model call. Exact labels
+skip inference. For a sequence like `请先按搜索，进入下一页以后按保存。`,
+Bamboo can stream one short target from your request at a time. Nova
+matches each target against the current window. An ambiguous or weak match
+stops the sequence. A configured shared session takes priority over local
+weights. Without either, Nova retains ID-based planning. To forbid remote
+planning and image sharing, use `--match --local-only` with a single label.
+
 For a button on the next page, quote its exact name in your goal, for example
 `nova live --window Demo --stream 'Please press "Start Demo", then "Finish Demo" on the next page.'`
 The first button must already be visible. Nova can prepare the next name while

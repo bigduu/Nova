@@ -255,3 +255,87 @@ fn early_capture_requires_a_verified_transition() {
     }
     .next_ready(&before, "Next", "Finish"));
 }
+
+#[test]
+fn local_targets_are_short_verbatim_labels_and_never_weaken_quotes() {
+    for goal in [
+        "点击搜索",
+        "请点击安排会议",
+        "Press Search",
+        "click create meeting",
+    ] {
+        assert!(Target::simple(goal).is_some(), "{goal}");
+    }
+    for goal in [
+        "不要点击搜索",
+        "点击搜索然后点击完成",
+        "点击“搜索”",
+        "click Search if online",
+        "click Save and exit",
+        "press X\nsubmit",
+        "click A then click B",
+        "click not now",
+    ] {
+        assert!(Target::simple(goal).is_none(), "{goal}");
+    }
+    assert!(Target::from_request("点击搜索", "发送").is_err());
+    assert!(Target::from_request("点击“搜索”", "搜索").is_err());
+}
+
+#[tokio::test]
+async fn a_stream_can_only_request_local_matching_for_user_supplied_targets() {
+    for (raw, goal, ok) in [
+        (r#"{"match":[1,1,"搜索"]}"#, Some("请先按搜索"), true),
+        (r#"{"match":[1,1,"搜索"]}"#, None, false),
+        (r#"{"match":[1,1,"提交"]}"#, Some("请先按搜索"), false),
+        (r#"{"match":[1,1,"搜索"]}"#, Some("请先按“搜索”"), false),
+        (r#"{"match":[1,1,"搜索"],"x":5}"#, Some("搜索"), false),
+        (r#"{"match":[1,1,"搜索"]}"#, Some("搜索"), true),
+    ] {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let (out, mut targets) = tokio::sync::mpsc::channel(1);
+        tx.send(raw.to_owned()).await.unwrap();
+        drop(tx);
+        let result = super::super::stream::Feed::parse(rx, out, &[], 0, 1, goal).await;
+        assert_eq!(result.is_ok(), ok, "{result:?}");
+        assert_eq!(
+            targets.recv().await,
+            ok.then(|| (Target::Match("搜索".into()), true))
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the pinned MiniLM pack under ~/.bamboo"]
+async fn simple_requests_skip_the_llm_and_streamed_hints_resolve_on_the_new_page() {
+    let (port, calls) = host(vec![]).await;
+    let mut opts = Options {
+        stream: true,
+        goal: "点击下一步".into(),
+        port: Some(port),
+        max_steps: 2,
+        ..options()
+    };
+    let mut window = Fake::default();
+    session(&opts, &mut window, &b"yes\n"[..]).await.unwrap();
+    assert_eq!(window.inputs, 1);
+    assert!(calls.lock().unwrap().is_empty());
+
+    const PLAN: &str = "{\"match\":[1,2,\"下一步\"]}\n{\"match\":[2,2,\"完成\"]}";
+    let (port, calls) = host(vec![PLAN]).await;
+    opts.port = Some(port);
+    opts.goal = "先按下一步，再按完成".into();
+    opts.expect = Some("Success".into());
+    let mut window = Fake::default();
+    session(&opts, &mut window, &b"yes\nyes\n"[..])
+        .await
+        .unwrap();
+    assert_eq!(window.inputs, 2);
+    let requests = calls.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["stream"], true);
+    let content: Value =
+        serde_json::from_str(requests[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(content["local_match"], true);
+    assert_eq!(content["buttons"], json!({"1":"Next"}));
+}

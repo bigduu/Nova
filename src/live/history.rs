@@ -89,7 +89,7 @@ impl History {
         };
         let mut plan = Plan::proposed(buttons, usize::from(options.max_steps))?;
         ensure!(
-            controls.resolve(&plan.pending[0])?.is_some(),
+            controls.resolve(plan.pending[0].text())?.is_some(),
             "saved first button missing, rerun without routines to replan"
         );
         if self.similar {

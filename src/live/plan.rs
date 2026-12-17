@@ -1,5 +1,5 @@
 //! A queued step names a button. Never retain coordinates across observations.
-use super::Action;
+use super::{Action, Options, Target};
 use anyhow::{ensure, Context, Result};
 use std::collections::VecDeque;
 
@@ -85,7 +85,7 @@ pub(super) fn valid_label(text: &str) -> bool {
 
 #[derive(Default)]
 pub(super) struct Plan {
-    pub pending: VecDeque<String>,
+    pub pending: VecDeque<Target>,
     pub direct: bool,
     pub feed: Option<super::stream::Feed>,
 }
@@ -128,7 +128,7 @@ impl Plan {
             "plan exceeds action limit"
         );
         Ok(Self {
-            pending: labels,
+            pending: labels.into_iter().map(Target::Exact).collect(),
             direct: true,
             feed: None,
         })
@@ -142,14 +142,23 @@ impl Plan {
             "invalid button plan or action limit exceeded"
         );
         Ok(Self {
-            pending: buttons.into(),
+            pending: buttons.into_iter().map(Target::Exact).collect(),
             direct: false,
             feed: None,
         })
     }
 
-    pub fn next(&mut self, controls: &Controls) -> Result<(Action, String)> {
-        let name = self.pending.pop_front().context("empty plan")?;
+    pub async fn next(
+        &mut self,
+        controls: &Controls,
+        options: &Options,
+    ) -> Result<(Action, String)> {
+        let name = self
+            .pending
+            .pop_front()
+            .context("empty plan")?
+            .resolve(controls, options)
+            .await?;
         let action = controls
             .resolve(&name)?
             .context("planned button missing or disabled, stopped")?;

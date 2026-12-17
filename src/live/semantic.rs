@@ -139,6 +139,10 @@ fn model_dir() -> Result<std::path::PathBuf> {
         .join("minilm-zh-en-v1"))
 }
 
+pub(super) fn installed() -> bool {
+    model_dir().is_ok_and(|dir| dir.join(MODEL.0).is_file() && dir.join(TOKENIZER.0).is_file())
+}
+
 pub(super) async fn warm(port: u16) -> Result<()> {
     let start = std::time::Instant::now();
     tokio::task::spawn_blocking(move || bamboo::Client::connect(port)?.encode(&["warm"])).await??;

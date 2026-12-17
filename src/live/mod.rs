@@ -7,7 +7,9 @@ mod plan;
 mod routines;
 mod semantic;
 mod stream;
+mod target;
 use plan::{Controls, Plan};
+use target::Target;
 #[cfg(test)]
 mod tests;
 
@@ -66,7 +68,7 @@ pub struct Options {
     /// After local matching, go straight to the window image. Preview also sends the image.
     #[arg(long, requires = "window", conflicts_with = "local_only")]
     vision: bool,
-    /// Stream named button plans. Discover the Bamboo model during control discovery.
+    /// Resolve simple buttons locally and stream complex plans for on-device matching.
     #[arg(long, requires="window", conflicts_with_all=["local_only","vision","ocr","local_match"])]
     stream: bool,
     /// Warm the shared MiniLM encoder during window selection with a fixed test string.
@@ -314,7 +316,7 @@ impl Options {
         configured: Option<&std::ffi::OsStr>,
         has_key: bool,
     ) -> Result<Option<u16>> {
-        if !(self.local_match || self.similar_routines) || self.local_only {
+        if !(self.local_match || self.similar_routines || self.stream) || self.local_only {
             return Ok(None);
         }
         if !self.shared && !has_key && configured.is_none() {
@@ -350,24 +352,11 @@ async fn match_target(
     );
     // Ignore unnamed window controls, but keep duplicate and competing
     // names visible to the ranker. Never take just the first N names.
-    let labels: Vec<_> = native
-        .buttons
-        .iter()
-        .filter(|(label, _, _)| !label.trim().is_empty())
-        .map(|(label, _, _)| label.clone())
-        .collect();
-    if options.ocr || !native.complete || labels.is_empty() {
+    if options.ocr || !native.complete || native.buttons.iter().all(|(s, _, _)| s.trim().is_empty())
+    {
         return Ok((plan, Some(planning_frame(window, options.execute).await?)));
     }
-    let goal = options.goal.clone();
-    let shared = options.shared_port()?;
-    let choose = async {
-        tokio::task::spawn_blocking(move || {
-            let index = semantic::select(&goal, &labels, true, shared)?;
-            Ok::<_, anyhow::Error>(labels[index].clone())
-        })
-        .await?
-    };
+    let choose = Target::Match(options.goal.clone()).resolve(native, options);
     let (name, frame) = if options.execute {
         let (name, frame) = tokio::try_join!(choose, planning_frame(window, true))?;
         (name, Some(frame))
@@ -375,7 +364,7 @@ async fn match_target(
         (choose.await?, None)
     };
     native.resolve(&name)?.context("local button disappeared")?;
-    plan.pending.push_back(name);
+    plan.pending.push_back(Target::Exact(name));
     Ok((plan, frame))
 }
 
@@ -401,6 +390,16 @@ async fn initial_plan(
         !options.local_only,
         "local-only mode could not resolve the button"
     );
+    if options.stream && native.complete && !native.buttons.is_empty() {
+        if let Some(target) = Target::simple(&options.goal) {
+            if options.shared_port()?.is_some() || semantic::installed() {
+                let name = target.resolve(native, options).await?;
+                let mut plan = Plan::proposed(vec![name], 1)?;
+                plan.direct = true;
+                return Ok((plan, None));
+            }
+        }
+    }
     let labels = native.labels();
     if options.vision || labels.is_empty() {
         // The image is already required, so hide model discovery behind
@@ -461,7 +460,12 @@ async fn session(
     let discovery = std::time::Instant::now();
     window.check_pointer()?;
     let mut client = Planner::default();
-    if options.stream && !options.local_only && !options.local_match && !options.ocr {
+    if options.stream
+        && !options.local_only
+        && !options.local_match
+        && !options.ocr
+        && Target::simple(&options.goal).is_none()
+    {
         client.start(options);
     }
     let mut history = history::History::open(options, window)?;
@@ -493,6 +497,9 @@ async fn session(
     }
     window.check_pointer()?;
     if !options.execute && !plan.pending.is_empty() {
+        if let Some(target @ Target::Match(_)) = plan.pending.front() {
+            plan.pending[0] = Target::Exact(target.clone().resolve(&native, options).await?);
+        }
         eprintln!(
             "Preview only. Button sequence {:?}. No screenshot or input. Planning {} ms.",
             plan.pending,
@@ -504,6 +511,7 @@ async fn session(
     let mut attempts = Vec::new();
     let mut previous = None;
     let mut last_label = None;
+    let mut streamed_labels = Vec::new();
     let mut verify_only = false;
     loop {
         let started = if attempts.is_empty() {
@@ -542,7 +550,11 @@ async fn session(
         let mut label = None;
         let mut ocr_label = None;
         let decision = if !plan.pending.is_empty() {
-            let (step, name) = plan.next(&controls)?;
+            let (step, name) = plan.next(&controls, options).await?;
+            if options.stream {
+                ensure!(!streamed_labels.contains(&name), "repeated streamed button");
+                streamed_labels.push(name.clone());
+            }
             label = Some(name);
             step
         } else if attempts.is_empty() && (options.ocr || options.local_match) {
@@ -583,7 +595,7 @@ async fn session(
             }
             if let Action::Plan { buttons } = response {
                 plan = Plan::proposed(buttons, remaining)?;
-                let (step, name) = plan.next(&controls)?;
+                let (step, name) = plan.next(&controls, options).await?;
                 label = Some(name);
                 step
             } else {
@@ -702,7 +714,7 @@ async fn session(
                         return Ok(());
                     }
                     if let (Some(pressed), Some(next)) = (label.as_deref(), plan.pending.front()) {
-                        ready = status.next_ready(&controls, pressed, next);
+                        ready = status.next_ready(&controls, pressed, next.text());
                         if ready {
                             eprintln!("Next button {next:?} available after transition. Rechecking window.");
                         }
