@@ -23,7 +23,7 @@ enum ButtonDecision {
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-enum OtherDecision {
+pub(super) enum OtherDecision {
     Vision {},
     Stop {},
 }

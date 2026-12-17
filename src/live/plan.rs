@@ -76,6 +76,7 @@ pub(super) fn valid_label(text: &str) -> bool {
 pub(super) struct Plan {
     pub pending: VecDeque<String>,
     pub direct: bool,
+    pub feed: Option<super::stream::Feed>,
 }
 
 impl Plan {
@@ -118,6 +119,7 @@ impl Plan {
         Ok(Self {
             pending: labels,
             direct: true,
+            feed: None,
         })
     }
 
@@ -131,6 +133,7 @@ impl Plan {
         Ok(Self {
             pending: buttons.into(),
             direct: false,
+            feed: None,
         })
     }
 

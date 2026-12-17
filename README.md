@@ -142,6 +142,26 @@ nova live --window "Demo" --execute --expect "Demo — Complete" 'click "Start D
 nova live --window "Demo" --local-only --execute --expect "Demo — Complete" 'click "Start Demo" then click "Finish Demo"'
 ```
 
+### Stream button plans and remember verified routines
+
+These opt-in flags apply to `nova live --window` on macOS and Windows. Start with a preview.
+Replace the sample paths with an absolute path to a trusted Jiandu 0.9+ executable
+(`jiandu.exe` on Windows) and a private directory. Use separate directories for
+different accounts or workspaces in the same application.
+
+```sh
+nova live --window Demo --stream 'Press Start Demo, followed by Finish Demo.'
+nova live --window Demo --match --shared --prewarm '安排会议'
+nova live --window Demo --stream --execute --expect "Demo Complete" --jiandu /path/to/jiandu --routines-dir /private/path/demo --similar-routines 'Press Start Demo, followed by Finish Demo.'
+nova live --window Demo --local-only --expect "Demo Complete" --jiandu /path/to/jiandu --routines-dir /private/path/demo 'Press Start Demo, followed by Finish Demo.'
+```
+
+- `--stream` overlaps Bamboo model discovery with native control discovery. For a multi-button text plan, Nova can propose and dispatch an individually approved press while later steps arrive. The final step and a switch to vision require a complete response. Image requests keep Bamboo's non-streaming vision checks. A host returning a buffered JSON reply can still work. On a rejected or interrupted stream Nova stops without retrying. Earlier approved actions remain in effect. Omit the flag for the original protocol.
+- `--prewarm` with `--match --shared` sends a fixed warmup string to the authenticated loopback encoder while locating the window. This is optional on a warm server.
+- `--jiandu` and `--routines-dir` require `--expect`. Only an actual run with one to four distinct named button presses and native proof of the exact status can be learned. Nova prefers explicit button commands, then matches the OS, executable path, window selector, goal and status. It checks each button again and asks for `yes` before each press. A stale routine stops. Omit the routine flags to plan again.
+- `--similar-routines` also stores a MiniLM vector for a short goal. Use it when learning and searching. A similar goal in the same app, window selector and status can suggest a sequence. Check the entire proposal and type `reuse` before the individual confirmations. Similarity can miss negation. MiniLM uses the configured shared session or the local pack as described below.
+- The directory `nova-routines-v1` contains readable button labels, hashed identifiers and optional vectors. Treat them as private. Nova keeps screenshots, typed values and raw goals out of this store. An unavailable store disables reuse. Ordinary planning may then contact Bamboo unless you pass `--local-only`. A replay that lacks native proof stops without uploading a screenshot.
+
 ### Find one target offline
 
 ```sh

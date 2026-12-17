@@ -108,6 +108,25 @@ nova live --window "演示" --execute --expect "已完成" '点击“开始”'
 nova live --window "演示" --local-only --execute --expect "已完成" '点击“开始”，然后点击“完成”'
 ```
 
+### 流式按钮计划和 Jiandu 流程记忆
+
+macOS 和 Windows 的 `nova live --window` 均可按需开启以下功能。建议先预览。
+将示例路径换成可信的 Jiandu 0.9 或更高版本的可执行文件和私有目录的绝对路径。
+Windows 使用 `jiandu.exe`。在同一应用内切换账号或工作区时，请分开使用不同的目录。
+
+```sh
+nova live --window Demo --stream '按下 Start Demo，然后按下 Finish Demo。'
+nova live --window Demo --match --shared --prewarm '安排会议'
+nova live --window Demo --stream --execute --expect "Demo Complete" --jiandu /path/to/jiandu --routines-dir /private/path/demo --similar-routines '按下 Start Demo，然后按下 Finish Demo。'
+nova live --window Demo --local-only --expect "Demo Complete" --jiandu /path/to/jiandu --routines-dir /private/path/demo '按下 Start Demo，然后按下 Finish Demo。'
+```
+
+- `--stream` 并行获取 Bamboo 模型信息和原生控件。多步文字计划可在后续步骤生成时先显示并执行已确认的步骤。最后一步和转入视觉判断前必须收到完整响应。截图继续使用 Bamboo 的非流式视觉校验。兼容返回完整 JSON 的服务。流中断或校验失败就停止，不重试，先前确认的操作不会撤销。去掉此参数可使用原有协议。
+- `--match --shared --prewarm` 在选取窗口时用固定文本预热已认证的本机共享模型。模型已常驻时可省略 `--prewarm`。
+- `--jiandu` 和 `--routines-dir` 需要搭配 `--expect`。只有实际执行 1 到 4 个互不重复的具名按钮操作，且原生界面读到指定完成状态，才能记录流程。优先执行用户明确指定的按钮，再按系统、应用程序路径、窗口选择词、目标和预期状态匹配流程。每一步都会重新定位并要求输入 `yes`。控件变化时停止，去掉流程参数可重新规划。
+- 学习和检索时加上 `--similar-routines`，可用 MiniLM 为短目标保存语义向量。在相同应用、窗口选择词和预期状态下，换一种说法也可得到建议。相似度可能忽略否定或条件，请核对完整流程，输入 `reuse` 后再逐步确认。优先使用下文配置的共享会话，无会话时使用本地模型包。
+- `nova-routines-v1` 目录包含明文按钮名称、散列标识和可选的语义向量，请妥善保管。流程库不会保存截图、输入内容和原始目标。存储不可用时禁用复用，常规规划仍可能访问 Bamboo。只允许本机处理时加上 `--local-only`。复用结束后如果没有读到预期状态，Nova 会停止，不会上传截图。
+
 ### 离线查找单个目标
 
 ```sh

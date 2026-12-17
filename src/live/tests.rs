@@ -16,6 +16,11 @@ fn options() -> Options {
         window: Some("Test".into()),
         port: None,
         model: None,
+        stream: false,
+        prewarm: false,
+        similar_routines: false,
+        jiandu: None,
+        routines_dir: None,
         execute: true,
         expect: None,
         local_only: false,
@@ -40,9 +45,22 @@ struct Fake {
     no_controls: bool,
     bad_ocr: bool,
     duplicate_ocr: bool,
+    changed_scope: bool,
+    first_press: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl Window for Fake {
+    fn routine_scope(&self) -> Option<String> {
+        Some(
+            if self.changed_scope && self.observations >= 2 {
+                "other"
+            } else {
+                "fixture"
+            }
+            .to_owned(),
+        )
+    }
+
     async fn observe(&mut self) -> Result<Frame> {
         self.observations += 1;
         let changed = self.inputs > 0 || self.stale && self.observations > 1;
@@ -75,7 +93,7 @@ impl Window for Fake {
         if self.no_controls {
             return Controls::default();
         }
-        Controls {
+        let mut result = Controls {
             complete: true,
             buttons: vec![(
                 if self.changed_label && self.observations > 1 {
@@ -90,7 +108,11 @@ impl Window for Fake {
                 10,
             )],
             expected_visible: self.inputs >= 2 && expected == Some("Success"),
+        };
+        if self.first_press.is_some() && self.inputs == 0 {
+            result.buttons.push(("Finish".into(), 60, 15));
         }
+        result
     }
     fn check_pointer(&self) -> Result<()> {
         ensure!(!self.takeover || self.observations < 2, "mouse takeover");
@@ -99,6 +121,9 @@ impl Window for Fake {
     fn apply(&mut self, _: &Frame, action: &Action, _: Option<&str>) -> Result<()> {
         assert_eq!(action, &Action::Click { x: 25, y: 10 });
         self.inputs += 1;
+        if let Some(notify) = self.first_press.as_ref() {
+            notify.notify_one();
+        }
         Ok(())
     }
 }
@@ -1019,3 +1044,6 @@ fn shared_session_routes_only_semantic_requests_to_bamboo() {
     opts.local_only = true;
     assert_eq!(opts.resolve_shared_port(port, true).unwrap(), None);
 }
+
+mod jiandu;
+mod streaming;

@@ -1,27 +1,42 @@
 //! A loopback-only, stateless client. Provider credentials stay with Bamboo.
+mod stream;
+
 use anyhow::{bail, ensure, Context, Result};
 use reqwest::{Client, RequestBuilder};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
+#[derive(Clone)]
 pub(crate) struct Bamboo {
     host: Host,
     model: String,
 }
 
+#[derive(Clone)]
 pub(crate) struct Host {
     client: Client,
     url: String,
 }
 
 async fn response(request: RequestBuilder, limit: usize) -> Result<Value> {
-    let mut response = request.send().await.context("Bamboo request failed")?;
+    read_json(send(request).await?, limit).await
+}
+
+async fn send(request: RequestBuilder) -> Result<reqwest::Response> {
+    let response = request.send().await.context("Bamboo request failed")?;
     ensure!(
         response.status().is_success(),
         "Bamboo returned HTTP {}",
         response.status()
     );
+    Ok(response)
+}
+
+async fn read_json<T: DeserializeOwned>(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<T> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         ensure!(
@@ -30,7 +45,8 @@ async fn response(request: RequestBuilder, limit: usize) -> Result<Value> {
         );
         body.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&body).context("invalid Bamboo response")
+    // Typed decoding errors may quote text supplied by the provider.
+    serde_json::from_slice(&body).map_err(|_| anyhow::anyhow!("invalid Bamboo response"))
 }
 
 // Match the catalog selection, never pick an account or a newer model
@@ -50,6 +66,7 @@ impl Host {
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
+            .retry(reqwest::retry::never())
             .timeout(Duration::from_secs(45))
             .build()?;
         let url = format!("http://127.0.0.1:{port}");
@@ -133,14 +150,15 @@ impl Bamboo {
         })
     }
 
-    pub(crate) async fn complete<T: DeserializeOwned>(
+    fn chat_request(
         &self,
         instructions: &str,
         content: Value,
         vision: bool,
-    ) -> Result<T> {
+        stream: bool,
+    ) -> Result<RequestBuilder> {
         let mut body = json!({
-            "model":self.model, "stream":false,
+            "model":self.model, "stream":stream,
             "messages":[
                 {"role":"system","content":instructions},
                 {"role":"user","content":content}
@@ -152,20 +170,31 @@ impl Bamboo {
         if deepseek_flash(&self.model) {
             body["reasoning_effort"] = json!("none");
         }
+        Ok(self
+            .host
+            .client
+            .post(format!("{}/openai/v1/chat/completions", self.host.url))
+            .header("Content-Type", "application/json")
+            .body(serde_json::to_vec(&body)?))
+    }
+
+    pub(crate) async fn complete<T: DeserializeOwned>(
+        &self,
+        instructions: &str,
+        content: Value,
+        vision: bool,
+    ) -> Result<T> {
         let started = Instant::now();
-        let result = response(
-            self.host
-                .client
-                .post(format!("{}/openai/v1/chat/completions", self.host.url))
-                .header("Content-Type", "application/json")
-                .body(serde_json::to_vec(&body)?),
-            64 * 1024,
-        )
-        .await?;
+        let request = self.chat_request(instructions, content, vision, false)?;
+        let result = response(request, 64 * 1024).await?;
         eprintln!(
             "Bamboo model round trip {} ms (requested reasoning_effort={}).",
             started.elapsed().as_millis(),
-            body["reasoning_effort"].as_str().unwrap_or("default")
+            if deepseek_flash(&self.model) {
+                "none"
+            } else {
+                "default"
+            }
         );
         let choice = &result["choices"][0];
         ensure!(

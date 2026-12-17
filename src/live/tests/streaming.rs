@@ -1,0 +1,173 @@
+use super::*;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const FIRST: &str = r#"{"press":[1,2,1]}"#;
+const LAST: &str = r#"{"press":[2,2,2]}"#;
+
+fn chunk(content: &str, stop: bool) -> String {
+    let reason = stop.then_some("stop");
+    let data = json!({"model":format!("magpie/{MODEL}"), "choices":[{"index":0,
+        "delta":{"content":content},"finish_reason":reason}]});
+    format!("data: {data}\n\n")
+}
+
+// The server cannot finish until Fake::apply acknowledges the first input.
+// No sleep or timing threshold can turn a buffered implementation green.
+async fn gated_host(notify: Arc<tokio::sync::Notify>, suffix: &'static str) -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        for catalog in [true, false] {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut io = BufReader::new(stream);
+            let mut size = 0;
+            loop {
+                let mut line = String::new();
+                assert!(io.read_line(&mut line).await.unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length: ") {
+                    size = n.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut body = vec![0; size];
+            io.read_exact(&mut body).await.unwrap();
+            let socket = io.get_mut();
+            if catalog {
+                let id = format!("magpie/{MODEL}");
+                let data = json!({"bamboo_vision_model":id,"data":[{"id":id,"owned_by":"magpie"}]});
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{data}").as_bytes()).await.unwrap();
+                continue;
+            }
+            let request: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(request["stream"], true);
+            assert!(request["messages"][1]["content"].is_string());
+            socket.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\n\r\n").await.unwrap();
+            socket
+                .write_all(chunk(&format!("{FIRST}\n"), false).as_bytes())
+                .await
+                .unwrap();
+            notify.notified().await;
+            socket
+                .write_all(chunk(suffix, true).as_bytes())
+                .await
+                .unwrap();
+            socket.write_all(b"data: [DONE]\n\n").await.unwrap();
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn stream_executes_before_eof_rechecks_labels_and_never_repeats() {
+    for (last, answers, ok, inputs) in [
+        (LAST, "yes\nyes\n", true, 2),
+        (LAST, "yes\nno\n", false, 1),
+        (FIRST, "yes\nyes\n", false, 1),
+        ("", "yes\nyes\n", false, 1),
+        (VISION, "yes\nyes\n", false, 1),
+        (r#"{"press":[2,2,1]}"#, "yes\nyes\n", false, 1),
+    ] {
+        let signal = Arc::new(tokio::sync::Notify::new());
+        let port = gated_host(signal.clone(), last).await;
+        let mut window = Fake {
+            first_press: Some(signal),
+            ..Fake::default()
+        };
+        let opts = Options {
+            port: Some(port),
+            stream: true,
+            max_steps: 2,
+            expect: Some("Success".into()),
+            ..options()
+        };
+        let result = tokio::time::timeout(
+            Duration::from_secs(4),
+            session(&opts, &mut window, answers.as_bytes()),
+        )
+        .await
+        .expect("first step was buffered");
+        assert_eq!(result.is_ok(), ok, "{result:?}");
+        assert_eq!(window.inputs, inputs);
+    }
+}
+
+#[tokio::test]
+async fn streamed_decisions_require_valid_scope_and_approval() {
+    for (reply, ok) in [
+        (r#"{"press":[1,1,1]}"#, true),
+        (r#"{"press":[1,1,2]}"#, false),
+        (r#"{"press":[1,1,1],"x":20}"#, false),
+        (FIRST, false),
+        (LAST, false),
+        (CLICK, false),
+        ("[1]", false),
+        ("{\"action\":\"vision\"}\n{\"action\":\"vision\"}", false),
+    ] {
+        let (port, requests) = host(vec![reply]).await;
+        let mut window = Fake::default();
+        let opts = Options {
+            port: Some(port),
+            stream: true,
+            execute: false,
+            ..options()
+        };
+        let result = session(&opts, &mut window, &b"yes\n"[..]).await;
+        assert_eq!(result.is_ok(), ok, "{reply} {result:?}");
+        assert_eq!((window.inputs, window.observations), (0, 0));
+        assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+    let (port, requests) = host(vec![VISION, CLICK]).await;
+    let opts = Options {
+        port: Some(port),
+        stream: true,
+        ..options()
+    };
+    let mut window = Fake::default();
+    assert!(session(&opts, &mut window, &b"no\n"[..]).await.is_err());
+    assert_eq!(window.inputs, 0);
+    let calls = requests.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["stream"], true);
+    assert_eq!(calls[1]["stream"], false);
+    assert_eq!(calls[1]["bamboo_require_vision"], true);
+}
+
+#[test]
+fn new_flags_never_implicitly_enable_remote_access_or_memory() {
+    use clap::Parser;
+    let cli = |args: &[&str]| {
+        crate::Cli::try_parse_from(
+            ["nova", "live", "--window", "Demo"]
+                .into_iter()
+                .chain(args.iter().copied())
+                .chain(["goal"]),
+        )
+    };
+    assert!(cli(&["--stream"]).is_ok());
+    assert!(cli(&["--match", "--shared", "--prewarm"]).is_ok());
+    assert!(cli(&[
+        "--jiandu",
+        "exe",
+        "--routines-dir",
+        "dir",
+        "--expect",
+        "Done",
+        "--local-only"
+    ])
+    .is_ok());
+    for flags in [
+        &["--stream", "--local-only"][..],
+        &["--stream", "--match"],
+        &["--stream", "--vision"],
+        &["--prewarm"],
+        &["--similar-routines"],
+        &["--match", "--prewarm"],
+        &["--routines-dir", "dir"],
+        &["--jiandu", "exe"],
+        &["--jiandu", "exe", "--routines-dir", "dir"],
+    ] {
+        assert!(cli(flags).is_err(), "{flags:?}");
+    }
+}

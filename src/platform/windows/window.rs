@@ -24,11 +24,13 @@
 use crate::platform::WindowHandle;
 use crate::tools::application::ApplicationInfo;
 use std::ffi::c_void;
-use windows::core::{Result as WinResult, HSTRING, PCWSTR};
+use windows::core::{Result as WinResult, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::ProcessStatus::GetModuleBaseNameW;
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
@@ -71,6 +73,31 @@ fn window_title(hwnd: HWND) -> String {
     let copied = unsafe { GetWindowTextW(hwnd, &mut buf) };
     buf.truncate(copied.max(0) as usize);
     String::from_utf16_lossy(&buf)
+}
+
+/// Absolute executable path for `pid`. Never use a partial or lossy path
+/// as an application key.
+pub fn proc_path(pid: i32) -> Option<String> {
+    if pid <= 0 {
+        return None;
+    }
+    let mut buf = vec![0xffffu16; 32768];
+    let mut n = buf.len() as u32;
+    // SAFETY: the buffer holds n UTF-16 units. We own the process handle
+    // and close it on both success and failure before inspecting the path.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32).ok()?;
+        let result =
+            QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(handle);
+        result.ok()?;
+    }
+    let n = n as usize;
+    if n == 0 || buf.get(n) != Some(&0) || buf[..n].contains(&0) {
+        return None;
+    }
+    let path = String::from_utf16(&buf[..n]).ok()?;
+    std::path::Path::new(&path).is_absolute().then_some(path)
 }
 
 /// The owning process's image base name (e.g. `notepad.exe`), best-effort —
@@ -435,4 +462,15 @@ impl crate::platform::WindowManager for WinWindowManager {
     fn open_application(&self, name: &str) -> crate::error::Result<()> {
         open_application(name)
     }
+}
+
+#[test]
+fn process_path_identifies_this_executable() {
+    let path = proc_path(std::process::id() as i32).unwrap();
+    assert_eq!(
+        std::fs::canonicalize(path).unwrap(),
+        std::env::current_exe().unwrap().canonicalize().unwrap()
+    );
+    assert!(proc_path(0).is_none());
+    assert!(proc_path(-1).is_none());
 }
