@@ -139,6 +139,68 @@ fn model_dir() -> Result<std::path::PathBuf> {
         .join("minilm-zh-en-v1"))
 }
 
+pub(super) fn installed() -> bool {
+    model_dir().is_ok_and(|dir| dir.join(MODEL.0).is_file() && dir.join(TOKENIZER.0).is_file())
+}
+
+pub(super) async fn warm(port: u16) -> Result<()> {
+    let start = std::time::Instant::now();
+    tokio::task::spawn_blocking(move || bamboo::Client::connect(port)?.encode(&["warm"])).await??;
+    eprintln!("Shared MiniLM ready in {} ms.", start.elapsed().as_millis());
+    Ok(())
+}
+
+// Persist normalized embeddings, never the original instructions. A score
+// can nominate an existing plan for review but cannot authorize input.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Embedding {
+    model: String,
+    values: Vec<f32>,
+}
+
+impl Embedding {
+    pub async fn for_goal(options: &super::Options) -> Result<Self> {
+        ensure!(valid_label(&options.goal), "expected a short routine goal");
+        let goal = options.goal.clone();
+        let port = options.shared_port()?;
+        tokio::task::spawn_blocking(move || {
+            let rows = match port {
+                Some(port) => bamboo::Client::connect(port)?.encode(&[&goal])?,
+                None => local(&model_dir()?, vec![&goal])?,
+            };
+            Ok(Self {
+                model: bamboo::ID.into(),
+                values: rows[0].to_vec(),
+            })
+        })
+        .await?
+    }
+
+    pub fn suggest(&self, candidates: &[&Self]) -> Result<Option<usize>> {
+        ensure!(candidates.len() <= MAX_LABELS, "too many routines");
+        let mut similarity = Vec::new();
+        for vector in candidates {
+            let norm = vector.values.iter().map(|x| x * x).sum::<f32>();
+            ensure!(
+                vector.model == self.model
+                    && vector.values.len() == DIM
+                    && (norm - 1.).abs() < 0.001,
+                "incompatible routine embedding"
+            );
+            similarity.push(
+                vector
+                    .values
+                    .iter()
+                    .zip(&self.values)
+                    .map(|(a, b)| a * b)
+                    .sum(),
+            );
+        }
+        Ok(unique_best(&similarity).ok())
+    }
+}
+
 pub(super) fn select(
     goal: &str,
     labels: &[String],

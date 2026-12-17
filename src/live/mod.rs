@@ -2,9 +2,14 @@
 mod bamboo;
 mod delta;
 mod desktop;
+mod history;
 mod plan;
+mod routines;
 mod semantic;
+mod stream;
+mod target;
 use plan::{Controls, Plan};
+use target::Target;
 #[cfg(test)]
 mod tests;
 
@@ -17,7 +22,7 @@ use nova::search::SearchEngine;
 use serde::{Deserialize, Serialize};
 use std::{io::IsTerminal, time::Duration};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::sync::OnceCell;
+use tokio_util::task::AbortOnDropHandle;
 
 #[derive(Debug, Args)]
 pub struct Options {
@@ -63,6 +68,21 @@ pub struct Options {
     /// After local matching, go straight to the window image. Preview also sends the image.
     #[arg(long, requires = "window", conflicts_with = "local_only")]
     vision: bool,
+    /// Resolve simple buttons locally and stream complex plans for on-device matching.
+    #[arg(long, requires="window", conflicts_with_all=["local_only","vision","ocr","local_match"])]
+    stream: bool,
+    /// Warm the shared MiniLM encoder during window selection with a fixed test string.
+    #[arg(long, requires = "shared")]
+    prewarm: bool,
+    /// Trusted absolute Jiandu executable for verified native button routines.
+    #[arg(long, requires_all=["routines_dir","expect"], conflicts_with_all=["ocr","local_match","vision"])]
+    jiandu: Option<std::path::PathBuf>,
+    /// Dedicated local directory for Jiandu routines. Button labels are stored in clear text.
+    #[arg(long, requires = "jiandu")]
+    routines_dir: Option<std::path::PathBuf>,
+    /// Index short goals as MiniLM vectors and suggest similar routines with extra confirmation.
+    #[arg(long, requires = "jiandu")]
+    similar_routines: bool,
     /// Finish when this exact status text appears in the selected window.
     #[arg(long, requires = "window")]
     expect: Option<String>,
@@ -129,6 +149,9 @@ impl Action {
 }
 
 trait Window {
+    fn routine_scope(&self) -> Option<String> {
+        None
+    }
     async fn observe(&mut self) -> Result<Frame>;
     /// A preview frame can never be used to dispatch input.
     async fn preview(&mut self) -> Result<Frame> {
@@ -172,16 +195,36 @@ trait Window {
     fn apply(&mut self, frame: &Frame, action: &Action, label: Option<&str>) -> Result<()>;
 }
 
-// Defer even model discovery until local matching or verification needs it.
-// Keep the same account/model for text and any later visual decisions.
-async fn window_model<'a>(options: &Options, client: &'a OnceCell<Bamboo>) -> Result<&'a Bamboo> {
-    ensure!(
-        !options.local_only && !options.local_match && !options.ocr,
-        "local-only mode could not resolve the button or verify the expected status"
-    );
-    client
-        .get_or_try_init(|| Bamboo::connect(options.port.unwrap_or(9562), options.model.as_deref()))
-        .await
+// Only --stream speculates, and only on loopback model metadata.
+// The exact account and model remain pinned for all later decisions.
+#[derive(Default)]
+struct Planner {
+    discovery: Option<AbortOnDropHandle<Result<Bamboo>>>,
+    selected: Option<Bamboo>,
+}
+
+impl Planner {
+    fn start(&mut self, options: &Options) {
+        let port = options.port.unwrap_or(9562);
+        let model = options.model.clone();
+        self.discovery = Some(AbortOnDropHandle::new(tokio::spawn(async move {
+            Bamboo::connect(port, model.as_deref()).await
+        })));
+    }
+
+    async fn model(&mut self, options: &Options) -> Result<&Bamboo> {
+        ensure!(
+            !options.local_only && !options.local_match && !options.ocr,
+            "local-only mode could not resolve the button or verify the expected status"
+        );
+        if self.selected.is_none() {
+            if self.discovery.is_none() {
+                self.start(options);
+            }
+            self.selected = Some(self.discovery.take().unwrap().await??);
+        }
+        Ok(self.selected.as_ref().unwrap())
+    }
 }
 
 async fn planning_frame(window: &mut impl Window, execute: bool) -> Result<Frame> {
@@ -273,7 +316,7 @@ impl Options {
         configured: Option<&std::ffi::OsStr>,
         has_key: bool,
     ) -> Result<Option<u16>> {
-        if !self.local_match || self.local_only {
+        if !(self.local_match || self.similar_routines || self.stream) || self.local_only {
             return Ok(None);
         }
         if !self.shared && !has_key && configured.is_none() {
@@ -309,24 +352,11 @@ async fn match_target(
     );
     // Ignore unnamed window controls, but keep duplicate and competing
     // names visible to the ranker. Never take just the first N names.
-    let labels: Vec<_> = native
-        .buttons
-        .iter()
-        .filter(|(label, _, _)| !label.trim().is_empty())
-        .map(|(label, _, _)| label.clone())
-        .collect();
-    if options.ocr || !native.complete || labels.is_empty() {
+    if options.ocr || !native.complete || native.buttons.iter().all(|(s, _, _)| s.trim().is_empty())
+    {
         return Ok((plan, Some(planning_frame(window, options.execute).await?)));
     }
-    let goal = options.goal.clone();
-    let shared = options.shared_port()?;
-    let choose = async {
-        tokio::task::spawn_blocking(move || {
-            let index = semantic::select(&goal, &labels, true, shared)?;
-            Ok::<_, anyhow::Error>(labels[index].clone())
-        })
-        .await?
-    };
+    let choose = Target::Match(options.goal.clone()).resolve(native, options);
     let (name, frame) = if options.execute {
         let (name, frame) = tokio::try_join!(choose, planning_frame(window, true))?;
         (name, Some(frame))
@@ -334,15 +364,16 @@ async fn match_target(
         (choose.await?, None)
     };
     native.resolve(&name)?.context("local button disappeared")?;
-    plan.pending.push_back(name);
+    plan.pending.push_back(Target::Exact(name));
     Ok((plan, frame))
 }
 
 async fn initial_plan(
     options: &Options,
     native: &Controls,
-    client: &OnceCell<Bamboo>,
+    client: &mut Planner,
     window: &mut impl Window,
+    history: &mut history::History,
 ) -> Result<(Plan, Option<Frame>)> {
     if options.local_match || options.ocr {
         return match_target(options, native, window).await;
@@ -352,23 +383,40 @@ async fn initial_plan(
         eprintln!("Local button plan. No model requested.");
         return Ok((local, None));
     }
+    if let Some(saved) = history.recall(native, options).await? {
+        return Ok((saved, None));
+    }
     ensure!(
         !options.local_only,
         "local-only mode could not resolve the button"
     );
+    if options.stream && native.complete && !native.buttons.is_empty() {
+        if let Some(target) = Target::simple(&options.goal) {
+            if options.shared_port()?.is_some() || semantic::installed() {
+                let name = target.resolve(native, options).await?;
+                let mut plan = Plan::proposed(vec![name], 1)?;
+                plan.direct = true;
+                return Ok((plan, None));
+            }
+        }
+    }
     let labels = native.labels();
     if options.vision || labels.is_empty() {
         // The image is already required, so hide model discovery behind
         // capture. No speculative image is sent to a provider.
         let (_, frame) = tokio::try_join!(
-            window_model(options, client),
+            client.model(options),
             planning_frame(window, options.execute)
         )?;
         return Ok((Plan::default(), Some(frame)));
     }
     let choose = async {
-        let model = window_model(options, client).await?;
-        model.choose_buttons(options, &labels).await
+        let model = client.model(options).await?;
+        if options.stream {
+            Plan::streamed(model, options, &labels, native).await
+        } else {
+            model.choose_buttons(options, &labels).await
+        }
     };
     // Execution always requires a local frame for the approval guard.
     // Capture it during text planning. If vision is requested, ground the
@@ -385,6 +433,25 @@ async fn initial_plan(
     Ok((plan.unwrap_or_default(), frame))
 }
 
+// Only after a confirmed dispatch can we observe the next screen. If the
+// planner is still producing a name, overlap that work with local capture.
+// Never propose from a frame that sat waiting on a slow network response.
+async fn next_frame(window: &mut impl Window, plan: &mut Plan, execute: bool) -> Result<Frame> {
+    if !plan.pending.is_empty() || plan.feed.is_none() {
+        return planning_frame(window, execute).await;
+    }
+    let capture = async {
+        let frame = planning_frame(window, execute).await?;
+        Ok::<_, anyhow::Error>((frame, std::time::Instant::now()))
+    };
+    let ((), (frame, taken)) = tokio::try_join!(plan.receive(), capture)?;
+    window.check_pointer()?;
+    if taken.elapsed() > Duration::from_millis(100) {
+        return planning_frame(window, execute).await;
+    }
+    Ok(frame)
+}
+
 async fn session(
     options: &Options,
     window: &mut impl Window,
@@ -392,21 +459,47 @@ async fn session(
 ) -> Result<()> {
     let discovery = std::time::Instant::now();
     window.check_pointer()?;
-    let native = window.controls(None, options.expect.as_deref()).await;
+    let mut client = Planner::default();
+    if options.stream
+        && !options.local_only
+        && !options.local_match
+        && !options.ocr
+        && Target::simple(&options.goal).is_none()
+    {
+        client.start(options);
+    }
+    let mut history = history::History::open(options, window)?;
+    let (native, ()) = tokio::join!(
+        window.controls(None, options.expect.as_deref()),
+        history.lookup(),
+    );
     window.check_pointer()?;
     eprintln!(
         "Native control discovery {} ms.",
         discovery.elapsed().as_millis()
     );
+    if !native.complete {
+        history.disable_recording();
+    }
     if options.expect.is_some() && native.expected_visible {
         eprintln!("Verified exact status without input.");
         return Ok(());
     }
 
-    let client = OnceCell::new();
-    let (mut plan, mut prepared) = initial_plan(options, &native, &client, window).await?;
+    let (mut plan, mut prepared) =
+        initial_plan(options, &native, &mut client, window, &mut history).await?;
+    window.check_pointer()?;
+    if options.execute && history.suggested() {
+        eprintln!("Similarity can miss negation or conditions. Type reuse to review this sequence, or press Return to cancel.");
+        let mut answer = String::new();
+        approval.read_line(&mut answer).await?;
+        ensure!(answer.trim() == "reuse", "cancelled");
+    }
     window.check_pointer()?;
     if !options.execute && !plan.pending.is_empty() {
+        if let Some(target @ Target::Match(_)) = plan.pending.front() {
+            plan.pending[0] = Target::Exact(target.clone().resolve(&native, options).await?);
+        }
         eprintln!(
             "Preview only. Button sequence {:?}. No screenshot or input. Planning {} ms.",
             plan.pending,
@@ -418,6 +511,7 @@ async fn session(
     let mut attempts = Vec::new();
     let mut previous = None;
     let mut last_label = None;
+    let mut streamed_labels = Vec::new();
     let mut verify_only = false;
     loop {
         let started = if attempts.is_empty() {
@@ -428,7 +522,7 @@ async fn session(
         window.check_pointer()?;
         let frame = match prepared.take() {
             Some(frame) => frame,
-            None => planning_frame(window, options.execute).await?,
+            None => next_frame(window, &mut plan, options.execute).await?,
         };
         window.check_pointer()?;
         let reading = std::time::Instant::now();
@@ -441,6 +535,9 @@ async fn session(
         );
         window.check_pointer()?;
         if controls.expected_visible && options.expect.is_some() {
+            if plan.feed.is_none() && plan.pending.is_empty() && controls.complete {
+                history.verified(window, options).await;
+            }
             eprintln!(
                 "Verified exact status (actions={}, check={} ms).",
                 attempts.len(),
@@ -453,7 +550,11 @@ async fn session(
         let mut label = None;
         let mut ocr_label = None;
         let decision = if !plan.pending.is_empty() {
-            let (step, name) = plan.next(&controls)?;
+            let (step, name) = plan.next(&controls, options).await?;
+            if options.stream {
+                ensure!(!streamed_labels.contains(&name), "repeated streamed button");
+                streamed_labels.push(name.clone());
+            }
             label = Some(name);
             step
         } else if attempts.is_empty() && (options.ocr || options.local_match) {
@@ -470,7 +571,12 @@ async fn session(
             ocr_label = Some(name);
             action
         } else {
-            let response = window_model(options, &client)
+            ensure!(
+                !history.replaying(),
+                "saved sequence ended without the requested native status"
+            );
+            let response = client
+                .model(options)
                 .await?
                 .decide(
                     options,
@@ -489,20 +595,21 @@ async fn session(
             }
             if let Action::Plan { buttons } = response {
                 plan = Plan::proposed(buttons, remaining)?;
-                let (step, name) = plan.next(&controls)?;
+                let (step, name) = plan.next(&controls, options).await?;
                 label = Some(name);
                 step
             } else {
                 response
             }
         };
-        let last_planned_button = label.is_some() && plan.pending.is_empty();
+        let last_planned_button = label.is_some() && plan.pending.is_empty() && plan.feed.is_none();
         if let (None, Action::Click { x, y }) = (&label, &decision) {
             label = controls.button_at(*x, *y)?.map(str::to_owned);
             if let (Some(text), Some(button)) = (&ocr_label, &label) {
                 ensure!(text == button, "OCR and native button disagree");
             }
         }
+        plan.check_stream().await?;
         if let Some(name) = &label {
             eprintln!(
                 "Accessibility button {name:?} ({} queued)",
@@ -570,33 +677,52 @@ async fn session(
                         );
                     }
                 }
+                plan.check_stream().await?;
+                history.check_scope(window)?;
                 window.check_pointer()?;
                 window.apply(&frame, &decision, label.as_deref())?;
                 eprintln!(
                     "Confirmed input dispatched in {} ms.",
                     execution.elapsed().as_millis()
                 );
-                if plan.direct && plan.pending.is_empty() && options.expect.is_none() {
+                history.applied(label.as_deref());
+                if plan.direct
+                    && plan.pending.is_empty()
+                    && plan.feed.is_none()
+                    && options.expect.is_none()
+                {
                     eprintln!("Requested button presses dispatched. No status check requested.");
                     return Ok(());
                 }
                 verify_only |= last_planned_button;
                 let settled = tokio::time::Instant::now() + Duration::from_millis(200);
-                if let Some(expected) = options.expect.as_deref() {
-                    // A fresh local status read can finish a step without
-                    // taking another screenshot or waiting for a fixed delay.
+                let mut ready = false;
+                if options.expect.is_some() || !plan.pending.is_empty() || plan.feed.is_some() {
                     tokio::time::sleep(Duration::from_millis(35)).await;
-                    let status = window.controls(None, Some(expected)).await;
                     window.check_pointer()?;
-                    if status.expected_visible {
+                    let status = window.controls(None, options.expect.as_deref()).await;
+                    window.check_pointer()?;
+                    plan.check_stream().await?;
+                    if status.expected_visible && options.expect.is_some() {
+                        if plan.feed.is_none() && plan.pending.is_empty() && status.complete {
+                            history.verified(window, options).await;
+                        }
                         eprintln!(
                             "Verified exact status locally after {} action(s).",
                             attempts.len() + 1
                         );
                         return Ok(());
                     }
+                    if let (Some(pressed), Some(next)) = (label.as_deref(), plan.pending.front()) {
+                        ready = status.next_ready(&controls, pressed, next.text());
+                        if ready {
+                            eprintln!("Next button {next:?} available after transition. Rechecking window.");
+                        }
+                    }
                 }
-                tokio::time::sleep_until(settled).await;
+                if !ready {
+                    tokio::time::sleep_until(settled).await;
+                }
             }
         }
         last_label = label;
@@ -724,6 +850,13 @@ pub async fn run(options: Options) -> Result<()> {
     };
     ensure!(!window.trim().is_empty(), "provide a window title");
     let started = std::time::Instant::now();
+    // A warmup is best-effort. Never make an exact match wait for a model.
+    let _warmup = if options.prewarm {
+        let port = options.shared_port()?.context("shared MiniLM required")?;
+        Some(AbortOnDropHandle::new(tokio::spawn(semantic::warm(port))))
+    } else {
+        None
+    };
     let mut desktop = Desktop::new(window.clone()).await?;
     eprintln!(
         "Ready in {} ms. Move the pointer or press Ctrl-C to stop.",

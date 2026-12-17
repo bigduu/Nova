@@ -26,7 +26,7 @@
 真实的 MCP 调用）。它在 Linux 上录制，因此不代表 macOS/Windows 原生桌面操作，不包含模型
 推理，也不是发布版二进制。复现说明里解释了 `--npx` 适配器和隔离浏览器的用法。
 
-## Nova Agent（macOS 和 Windows v0.3.2 预览）
+## Nova Agent（macOS 和 Windows v0.3.3 预览）
 
 运行 `nova agent --list-tools` 查看本机语义操作和 Bamboo 已发布的 MCP 工具。
 列出工具需要启动 Bamboo，无需调用模型。接入日历服务后可以尝试以下指令。
@@ -44,12 +44,14 @@ nova agent --mcp-server calendar --execute "List tomorrow's meetings"
 窗口标题、日程等内容可能包含隐私。只接入可信服务，部分 MCP 工具能修改数据。
 如果 MCP 返回图片，Agent 会停止。已批准的操作可能已经生效，重试前请先核对。
 
-每步后都会刷新工具列表。激活本机控件前需读取窗口，完成前需重新读取同一个窗口。
+每步后都会刷新工具列表。准备激活本机控件时，Nova 会沿用上一次 `ax_read` 的窗口选择词、
+筛选条件和读取上限，提前准备复查。激活成功后直接请你单独确认复查，省去一次模型规划。
+只有能识别窗口 ID 时才可激活。快照没有更新、应用、进程或窗口 ID 发生变化时，复查结果不会发给模型。
 默认最多调用 6 次。超时后操作可能还在进行，重试前请先检查目标状态。
 日程和天气取决于已授权的工具或可读的桌面内容。请配套使用支持本机 MCP 调用的
 Bamboo 源码版本，旧版本可能列得出工具，执行时返回 HTTP 404。
 
-## Nova Live（macOS 和 Windows v0.3.2 预览）
+## Nova Live（macOS 和 Windows v0.3.3 预览）
 
 指定 `--window` 时，Live 默认按以下顺序选择操作方式。省略 `--execute` 只预览。
 
@@ -107,6 +109,37 @@ nova live --window "演示" --vision '点击画面底部中间的大按钮'
 nova live --window "演示" --execute --expect "已完成" '点击“开始”'
 nova live --window "演示" --local-only --execute --expect "已完成" '点击“开始”，然后点击“完成”'
 ```
+
+### 流式按钮计划和 Jiandu 流程记忆
+
+macOS 和 Windows 的 `nova live --window` 均可按需开启以下功能。建议先预览。
+将示例路径换成可信的 Jiandu 0.9 或更高版本的可执行文件和私有目录的绝对路径。
+Windows 使用 `jiandu.exe`。在同一应用内切换账号或工作区时，请分开使用不同的目录。
+
+```sh
+nova live --window Demo --stream '按下 Start Demo，然后按下 Finish Demo。'
+nova live --window Demo --match --shared --prewarm '安排会议'
+nova live --window Demo --stream --execute --expect "Demo Complete" --jiandu /path/to/jiandu --routines-dir /private/path/demo --similar-routines '按下 Start Demo，然后按下 Finish Demo。'
+nova live --window Demo --local-only --expect "Demo Complete" --jiandu /path/to/jiandu --routines-dir /private/path/demo '按下 Start Demo，然后按下 Finish Demo。'
+```
+
+- `--stream` 并行获取 Bamboo 模型信息和原生控件。多步文字计划可在后续步骤生成时先显示并执行已确认的步骤。最后一步和转入视觉判断前必须收到完整响应。截图继续使用 Bamboo 的非流式视觉校验。兼容返回完整 JSON 的服务。流中断或校验失败就停止，不重试，先前确认的操作不会撤销。去掉此参数可使用原有协议。
+- `--match --shared --prewarm` 在选取窗口时用固定文本预热已认证的本机共享模型。模型已常驻时可省略 `--prewarm`。
+- `--jiandu` 和 `--routines-dir` 需要搭配 `--expect`。只有实际执行 1 到 4 个互不重复的具名按钮操作，且原生界面读到指定完成状态，才能记录流程。优先执行用户明确指定的按钮，再按系统、应用程序路径、窗口选择词、目标和预期状态匹配流程。每一步都会重新定位并要求输入 `yes`。控件变化时停止，去掉流程参数可重新规划。
+- 学习和检索时加上 `--similar-routines`，可用 MiniLM 为短目标保存语义向量。在相同应用、窗口选择词和预期状态下，换一种说法也可得到建议。相似度可能忽略否定或条件，请核对完整流程，输入 `reuse` 后再逐步确认。优先使用下文配置的共享会话，无会话时使用本地模型包。
+- `nova-routines-v1` 目录包含明文按钮名称、散列标识和可选的语义向量，请妥善保管。流程库不会保存截图、输入内容和原始目标。存储不可用时禁用复用，常规规划仍可能访问 Bamboo。只允许本机处理时加上 `--local-only`。复用结束后如果没有读到预期状态，Nova 会停止，不会上传截图。
+
+配置 MiniLM 后，`--stream` 可在本机把“点击搜索”匹配到英文 Search 按钮，无需大模型推理。
+名称完全相同时可跳过所有推理。对于“请先按搜索，进入下一页以后按保存。”这样的多步任务，
+Bamboo 可以逐条发来用户原话里的短目标，Nova 只在当前页面匹配。分数低或目标不唯一就停止。
+优先使用已配置的共享会话，没有会话时可用本地模型包。两者都未配置时仍可按编号规划。
+如需禁止远程规划和截图上传，使用 `--match --local-only` 并提供一个目标名称。
+
+如果按钮在下一页才出现，可以在目标中用引号写出准确名称，例如
+`nova live --window Demo --stream '请先按“Start Demo”，在下一页按“Finish Demo”。'`
+第一步必须是已显示的按钮。你确认当前操作时，模型可以继续规划下一步。
+点击后，Nova 会在本机检查新页面，完整的控件列表能证明页面已切换时可缩短等待。
+每一步仍需在新画面中唯一定位可用按钮、单独确认并重新核对窗口。按钮缺失或有歧义时停止。
 
 ### 离线查找单个目标
 
@@ -277,6 +310,7 @@ macOS 上产物是 `target/release/nova`，Windows 上是 `target/release/nova.e
 | 途径 | 能用到什么 |
 | --- | --- |
 | [已发布的 v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0)（Homebrew 和 release 压缩包） | 截图、`zoom_region`、OCR、编号标记与 `click_mark`、鼠标键盘输入、含 `ax_read` / `read_ui` / `ax_activate` 的 AX/UIA 操作、`inspect_app`、托管的 `nova mcp`、Nova.app 开发预览版、可选 Chrome DevTools 旁路服务、需逐页配对的 [Chrome 桥](chrome/README.md)、窗口/应用、剪贴板、`batch_actions`（64 步上限 + 结构化失败）、`wait`。 |
+| [v0.3.3](https://github.com/bigduu/Nova/releases/tag/v0.3.3) | 支持跨页按钮流式规划、复用经核验的 Jiandu 流程，Agent 激活控件后可少用一次模型请求来复查。 |
 | [v0.3.2](https://github.com/bigduu/Nova/releases/tag/v0.3.2) | 新增 `nova live` 和 `nova agent`。共享语义匹配需要兼容的 Bamboo 主机和单独安装的 MiniLM 模型包。 |
 | `master`（开发前沿） | 尚未发版的改动需要从源码构建。 |
 

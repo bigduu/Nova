@@ -162,20 +162,22 @@ pub fn preflight_screen_capture() -> bool {
     unsafe { CGPreflightScreenCaptureAccess() }
 }
 
-/// Absolute executable path for `pid` via libproc's `proc_pidpath` (part of
-/// libSystem; no extra link needed). `None` if the lookup fails.
-pub(crate) fn proc_path(pid: i32) -> Option<String> {
-    extern "C" {
-        fn proc_pidpath(pid: i32, buffer: *mut std::os::raw::c_void, buffersize: u32) -> i32;
-    }
-    let mut buf = vec![0u8; 4096];
-    // SAFETY: writes at most `buf.len()` bytes into our buffer; returns the byte count.
-    let n = unsafe { proc_pidpath(pid, buf.as_mut_ptr() as *mut _, buf.len() as u32) };
-    if n <= 0 {
+/// Absolute executable path for `pid`. Never use a partial or lossy path
+/// as an application key.
+pub fn proc_path(pid: i32) -> Option<String> {
+    if pid <= 0 {
         return None;
     }
-    buf.truncate(n as usize);
-    String::from_utf8(buf).ok()
+    let mut buf = vec![0xffu8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: libproc writes at most the byte capacity supplied here.
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    let n = usize::try_from(n).ok()?;
+    if n == 0 || buf.get(n) != Some(&0) || buf[..n].contains(&0) {
+        return None;
+    }
+    buf.truncate(n);
+    let path = String::from_utf8(buf).ok()?;
+    std::path::Path::new(&path).is_absolute().then_some(path)
 }
 
 /// List all available displays (via ScreenCaptureKit; requires permission).
@@ -195,4 +197,15 @@ pub fn list_displays() -> Vec<DisplayInfo> {
             is_primary: i == 0,
         })
         .collect()
+}
+
+#[test]
+fn process_path_identifies_this_executable() {
+    let path = proc_path(std::process::id() as i32).unwrap();
+    assert_eq!(
+        std::fs::canonicalize(path).unwrap(),
+        std::env::current_exe().unwrap().canonicalize().unwrap()
+    );
+    assert!(proc_path(0).is_none());
+    assert!(proc_path(-1).is_none());
 }

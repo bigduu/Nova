@@ -4,7 +4,7 @@ use super::DIM;
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
-const ID: &str = "minilm-l12-v2-e8f8c211-zh-en-106185-int8-384-v1";
+pub(super) const ID: &str = "minilm-l12-v2-e8f8c211-zh-en-106185-int8-384-v1";
 
 pub(super) struct Client {
     agent: ureq::Agent,

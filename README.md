@@ -32,7 +32,7 @@ macOS/Windows desktop control or model reasoning. The reproduction notes explain
 the `--npx` adapter and isolated browser.
 
 
-## Nova Agent on macOS and Windows (v0.3.2 preview)
+## Nova Agent on macOS and Windows (v0.3.3 preview)
 
 Use `nova agent --list-tools` to inspect the local semantic controls and Bamboo's
 published MCP tools. Listing requires a running Bamboo host and skips inference.
@@ -55,15 +55,18 @@ trusted servers. MCP tools can change data. Press Return to decline.
 Agent stops on MCP image results. Check the tool before retrying, since
 the approved action may already have run.
 
-The agent refreshes the catalog between calls. A local activation requires a
-fresh semantic read and another read of the same window before completion.
+The agent refreshes the catalog between calls. When proposing a native
+`ax_activate`, it prepares a verification read with the same window selector,
+filters and limits as the previous `ax_read`. After a successful activation
+it asks for separate approval of that read without another planning request.
+Activation requires a stable window ID. Nova withholds stale snapshots and results from a different window, application or process.
 The default limit is six calls. A timeout can leave an action in flight.
 Check the target before retrying. Calendar and weather data depend on an
 authorized tool or accessible desktop content. Use the matching Bamboo source
 build for direct loopback MCP execution. An older host may list a tool and
 return HTTP 404 on execution.
 
-## Nova Live on macOS and Windows (v0.3.2 preview)
+## Nova Live on macOS and Windows (v0.3.3 preview)
 
 With `--window`, Live selects a route automatically. Omit `--execute` for preview.
 
@@ -141,6 +144,43 @@ nova live --window "Demo" --vision 'Click the large button at the bottom center'
 nova live --window "Demo" --execute --expect "Demo — Complete" 'click "Start Demo"'
 nova live --window "Demo" --local-only --execute --expect "Demo — Complete" 'click "Start Demo" then click "Finish Demo"'
 ```
+
+### Stream button plans and remember verified routines
+
+These opt-in flags apply to `nova live --window` on macOS and Windows. Start with a preview.
+Replace the sample paths with an absolute path to a trusted Jiandu 0.9+ executable
+(`jiandu.exe` on Windows) and a private directory. Use separate directories for
+different accounts or workspaces in the same application.
+
+```sh
+nova live --window Demo --stream 'Press Start Demo, followed by Finish Demo.'
+nova live --window Demo --match --shared --prewarm '安排会议'
+nova live --window Demo --stream --execute --expect "Demo Complete" --jiandu /path/to/jiandu --routines-dir /private/path/demo --similar-routines 'Press Start Demo, followed by Finish Demo.'
+nova live --window Demo --local-only --expect "Demo Complete" --jiandu /path/to/jiandu --routines-dir /private/path/demo 'Press Start Demo, followed by Finish Demo.'
+```
+
+- `--stream` overlaps Bamboo model discovery with native control discovery. For a multi-button text plan, Nova can propose and dispatch an individually approved press while later steps arrive. The final step and a switch to vision require a complete response. Image requests keep Bamboo's non-streaming vision checks. A host returning a buffered JSON reply can still work. On a rejected or interrupted stream Nova stops without retrying. Earlier approved actions remain in effect. Omit the flag for the original protocol.
+- `--prewarm` with `--match --shared` sends a fixed warmup string to the authenticated loopback encoder while locating the window. This is optional on a warm server.
+- `--jiandu` and `--routines-dir` require `--expect`. Only an actual run with one to four distinct named button presses and native proof of the exact status can be learned. Nova prefers explicit button commands, then matches the OS, executable path, window selector, goal and status. It checks each button again and asks for `yes` before each press. A stale routine stops. Omit the routine flags to plan again.
+- `--similar-routines` also stores a MiniLM vector for a short goal. Use it when learning and searching. A similar goal in the same app, window selector and status can suggest a sequence. Check the entire proposal and type `reuse` before the individual confirmations. Similarity can miss negation. MiniLM uses the configured shared session or the local pack as described below.
+- The directory `nova-routines-v1` contains readable button labels, hashed identifiers and optional vectors. Treat them as private. Nova keeps screenshots, typed values and raw goals out of this store. An unavailable store disables reuse. Ordinary planning may then contact Bamboo unless you pass `--local-only`. A replay that lacks native proof stops without uploading a screenshot.
+
+With MiniLM available, `--stream` can resolve short requests like `点击搜索`
+against an English Search button without a large-model call. Exact labels
+skip inference. For a sequence like `请先按搜索，进入下一页以后按保存。`,
+Bamboo can stream one short target from your request at a time. Nova
+matches each target against the current window. An ambiguous or weak match
+stops the sequence. A configured shared session takes priority over local
+weights. Without either, Nova retains ID-based planning. To forbid remote
+planning and image sharing, use `--match --local-only` with a single label.
+
+For a button on the next page, quote its exact name in your goal, for example
+`nova live --window Demo --stream 'Please press "Start Demo", then "Finish Demo" on the next page.'`
+The first button must already be visible. Nova can prepare the next name while
+you review the current press. After dispatch, it checks the new page locally
+while planning continues. A complete control snapshot showing a transition can
+shorten the wait. Each press still requires a unique enabled target, a fresh
+window check and its own approval. Missing or ambiguous targets stop the sequence.
 
 ### Find one target offline
 
@@ -358,6 +398,7 @@ unrelated project. The npm package is `@bigduu/nova` (see above).
 | Path | What you get |
 | --- | --- |
 | [Published v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0) (Homebrew and release archives) | Screenshots, `zoom_region`, OCR, numbered marks with `click_mark`, mouse/keyboard input, AX/UIA actions including `ax_read` / `read_ui` / `ax_activate`, `inspect_app`, managed `nova mcp`, Nova.app development preview, optional Chrome DevTools sidecar, consent-based [Chrome bridge](chrome/README.md), windows/apps, clipboard, `batch_actions` (64-step limit + structured failure), `wait`. |
+| [v0.3.3](https://github.com/bigduu/Nova/releases/tag/v0.3.3) | Adds streaming button plans across pages, verified Jiandu routines and a separate Agent verification step without another planning request. |
 | [v0.3.2](https://github.com/bigduu/Nova/releases/tag/v0.3.2) | Adds `nova live` and `nova agent`. Shared semantic matching requires a compatible Bamboo host and a separate MiniLM pack. |
 | `master` (tip of development) | Build from source for unreleased work. |
 
@@ -779,7 +820,7 @@ Use the app archive and connector from the same release.
 
 ```sh
 nova app status
-nova app install --archive /absolute/path/to/nova-v0.3.2-universal-apple-darwin-development-app.zip \
+nova app install --archive /absolute/path/to/nova-v0.3.3-universal-apple-darwin-development-app.zip \
   --sha256 <64-hex-digits-from-a-trusted-release-or-catalogue>
 ```
 

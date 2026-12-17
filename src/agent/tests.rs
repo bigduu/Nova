@@ -211,3 +211,102 @@ fn approval_shows_only_the_exact_actionable_control_and_escapes_untrusted_text()
     assert!(selected_node(snapshot, "n").is_err());
     assert_eq!(display_text("测试\n\u{1b}[2J"), "测试\\n\\u{1b}[2J");
 }
+
+fn snapshot(generation: u32, pid: u32, title: &str) -> String {
+    format!(
+        "capability=ax:read snapshot_id=\"ax-1-{generation}\" mode=interactive coverage=complete truncated=false \
+         target={{pid={pid},window_id=7,app=\"My App\",window=\"{title}\"}} shown=1/1\n[n1 mark=1] Next"
+    )
+}
+
+#[tokio::test]
+async fn activation_prepares_but_never_authorizes_the_same_limited_read() {
+    let limited = json!({
+        "window":"My App", "target":"native", "mode":"interactive", "filter":"Next",
+        "max":8, "max_chars":4096
+    });
+    let read = json!({"action":"call","tool":1,"arguments":limited});
+    let activate =
+        json!({"action":"call","tool":0,"arguments":{"snapshot_id":"ax-1-1","node_id":"n1"}});
+    for (limit, input, fail, generation, pid, expected, ok) in [
+        (3, "yes\nyes\nyes\n", false, 2, 42, 3, true),
+        (2, "yes\nyes\nyes\n", false, 2, 42, 1, false),
+        (3, "yes\nno\n", false, 2, 42, 1, false),
+        (3, "yes\nyes\nno\n", false, 2, 42, 2, false),
+        (3, "yes\nyes\nyes\n", true, 2, 42, 2, false),
+        (3, "yes\nyes\nyes\n", false, 1, 42, 3, false),
+        (3, "yes\nyes\nyes\n", false, 2, 99, 3, false),
+    ] {
+        let (mut opts, trace) =
+            fixture(vec![read.clone(), activate.clone(), done()], false, true).await;
+        opts.mcp_server = None;
+        opts.max_steps = limit;
+        let mut calls = Vec::new();
+        let result = session_with(&opts, input.as_bytes(), async |_, tool, args| {
+            assert!(tool.native());
+            calls.push(tool.original_name.clone());
+            match calls.len() {
+                1 | 3 => {
+                    assert_eq!(tool.original_name, "ax_read");
+                    assert_eq!(Value::Object(args), limited);
+                    if calls.len() == 1 {
+                        Ok(snapshot(1, 42, "Before"))
+                    } else {
+                        Ok(snapshot(generation, pid, "After"))
+                    }
+                }
+                2 => {
+                    assert_eq!(tool.original_name, "ax_activate");
+                    ensure!(!fail, "activation failed");
+                    Ok("dispatched".into())
+                }
+                _ => panic!("unexpected dispatch"),
+            }
+        })
+        .await;
+        assert_eq!(calls.len(), expected);
+        assert_eq!(result.is_ok(), ok, "{result:?}");
+        let log = trace.lock().unwrap();
+        // No model call between activation and the verification read. Withhold
+        // stale or retargeted output before constructing another model request.
+        assert_eq!(log.plans.len(), if ok { 3 } else { 2 });
+        if ok {
+            assert_eq!(log.plans[2]["remaining_calls"], 0);
+            assert_eq!(log.plans[2]["history"][1]["result"], "dispatched");
+            assert_eq!(
+                log.plans[2]["history"][2]["result"],
+                snapshot(2, 42, "After")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn verification_remaps_only_the_unchanged_native_tool_and_matching_generation() {
+    let (opts, _) = fixture(vec![], false, true).await;
+    let tools = Tools::new(opts.port).await.unwrap();
+    let mut catalog = tools.discover(None).await.unwrap();
+    let tool = catalog[1].clone();
+    let mut read = json!({"arguments":{"window":"My App"}, "result":snapshot(1,42,"Before")});
+    let mut args = json!({"snapshot_id":"ax-1-1","node_id":"n1"});
+    let plan = Verification::prepare(tool.clone(), &read, args.as_object().unwrap()).unwrap();
+    let after = snapshot(2, 42, "After");
+    plan.check(&after).unwrap();
+    for changed in ["window_id=8,", "window_id=0,", ""] {
+        assert!(plan.check(&after.replace("window_id=7,", changed)).is_err());
+    }
+    catalog.swap(0, 1);
+    assert!(matches!(
+        plan.proposal(&catalog),
+        Ok(Decision::Call { tool: 0, .. })
+    ));
+    catalog[0].server_id = "different".into();
+    assert!(plan.proposal(&catalog).is_err());
+    assert!(plan.proposal(&[]).is_err());
+    assert!(plan.proposal(&[tool.clone(), tool.clone()]).is_err());
+    args["snapshot_id"] = json!("old");
+    assert!(Verification::prepare(tool.clone(), &read, args.as_object().unwrap()).is_err());
+    args["snapshot_id"] = json!("ax-1-1");
+    read["arguments"]["window"] = json!("   ");
+    assert!(Verification::prepare(tool, &read, args.as_object().unwrap()).is_err());
+}

@@ -1,5 +1,5 @@
 //! A queued step names a button. Never retain coordinates across observations.
-use super::Action;
+use super::{Action, Options, Target};
 use anyhow::{ensure, Context, Result};
 use std::collections::VecDeque;
 
@@ -11,6 +11,17 @@ pub(super) struct Controls {
 }
 
 impl Controls {
+    /// A transition can shorten the settling delay, but only a fresh
+    /// frame and fresh resolution after approval can authorize input.
+    pub fn next_ready(&self, before: &Self, pressed: &str, next: &str) -> bool {
+        self.complete
+            && before.complete
+            && pressed != next
+            && matches!(self.resolve(next), Ok(Some(_)))
+            && (matches!(before.resolve(next), Ok(None))
+                || matches!(self.resolve(pressed), Ok(None)))
+    }
+
     /// Only offer names that can be mapped back to one actionable control.
     /// Text planning sees just labels. Vision sees just centers plus the frame.
     pub fn candidates(&self) -> Vec<(&str, u32, u32)> {
@@ -74,8 +85,9 @@ pub(super) fn valid_label(text: &str) -> bool {
 
 #[derive(Default)]
 pub(super) struct Plan {
-    pub pending: VecDeque<String>,
+    pub pending: VecDeque<Target>,
     pub direct: bool,
+    pub feed: Option<super::stream::Feed>,
 }
 
 impl Plan {
@@ -116,8 +128,9 @@ impl Plan {
             "plan exceeds action limit"
         );
         Ok(Self {
-            pending: labels,
+            pending: labels.into_iter().map(Target::Exact).collect(),
             direct: true,
+            feed: None,
         })
     }
 
@@ -129,13 +142,23 @@ impl Plan {
             "invalid button plan or action limit exceeded"
         );
         Ok(Self {
-            pending: buttons.into(),
+            pending: buttons.into_iter().map(Target::Exact).collect(),
             direct: false,
+            feed: None,
         })
     }
 
-    pub fn next(&mut self, controls: &Controls) -> Result<(Action, String)> {
-        let name = self.pending.pop_front().context("empty plan")?;
+    pub async fn next(
+        &mut self,
+        controls: &Controls,
+        options: &Options,
+    ) -> Result<(Action, String)> {
+        let name = self
+            .pending
+            .pop_front()
+            .context("empty plan")?
+            .resolve(controls, options)
+            .await?;
         let action = controls
             .resolve(&name)?
             .context("planned button missing or disabled, stopped")?;

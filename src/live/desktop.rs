@@ -127,6 +127,14 @@ impl Desktop {
 }
 
 impl Window for Desktop {
+    fn routine_scope(&self) -> Option<String> {
+        #[cfg(target_os = "macos")]
+        let path = platform::mac::geometry::proc_path(self.target.pid)?;
+        #[cfg(target_os = "windows")]
+        let path = platform::windows::window::proc_path(self.target.pid)?;
+        serde_json::to_string(&(std::env::consts::OS, path, &self.query)).ok()
+    }
+
     async fn preview(&mut self) -> Result<Frame> {
         self.capture().await
     }
