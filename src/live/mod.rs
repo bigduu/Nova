@@ -1,9 +1,9 @@
 //! Supervised, window-scoped control. The model has no direct tool access.
-mod bamboo;
 mod delta;
 mod desktop;
 mod history;
 mod plan;
+mod planning;
 mod routines;
 mod semantic;
 mod stream;
@@ -13,7 +13,11 @@ use target::Target;
 #[cfg(test)]
 mod tests;
 
-use crate::bamboo::Bamboo;
+use crate::{
+    config::{self, Backend, Mode},
+    overlay::{self, translate as tr},
+    provider::ModelClient,
+};
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, ValueEnum};
 use desktop::Desktop;
@@ -62,7 +66,7 @@ pub struct Options {
     /// Locate one line of visible text locally. Exact unless combined with --match.
     #[arg(long, requires="window", conflicts_with_all=["vision","model"])]
     ocr: bool,
-    /// Never contact Bamboo. By default only allow exact native buttons and status checks.
+    /// Never contact any provider. By default only allow exact native buttons and status checks.
     #[arg(long, requires = "window", conflicts_with = "model")]
     local_only: bool,
     /// After local matching, go straight to the window image. Preview also sends the image.
@@ -86,7 +90,7 @@ pub struct Options {
     /// Finish when this exact status text appears in the selected window.
     #[arg(long, requires = "window")]
     expect: Option<String>,
-    /// Describe a search in any language, or give a task for --window. Preview may use Bamboo.
+    /// Describe a search in any language, or give a task for --window. Preview may use the configured model.
     goal: String,
 }
 
@@ -122,6 +126,30 @@ enum Action {
 }
 
 impl Action {
+    fn point(&self, frame: &Frame) -> Result<Option<(f64, f64)>> {
+        let (Self::Click { x, y } | Self::Scroll { x, y, .. }) = self else {
+            return Ok(None);
+        };
+        let (x, y, _, _) = frame
+            .view
+            .resolve_strict_region((*x).into(), (*y).into(), 1., 1.)
+            .map_err(anyhow::Error::msg)?;
+        Ok(Some((x, y)))
+    }
+
+    fn prompt(&self, label: Option<&str>) -> String {
+        match self {
+            Self::Click { .. } => match label {
+                Some(name) => format!("{} {name:?}{}", tr("Click", "点击"), tr("?", "？")),
+                None => tr("Click where the pointer is?", "点击光标指向的位置？").into(),
+            },
+            Self::Scroll { lines, .. } => {
+                format!("{} {lines}{}", tr("Scroll by", "滚动行数"), tr("?", "？"))
+            }
+            Self::Type { text } => format!("{} {text:?}{}", tr("Type", "输入"), tr("?", "？")),
+            _ => unreachable!("only input requires approval"),
+        }
+    }
     fn validate(&self, frame: &Frame) -> Result<()> {
         if let Self::Click { x, y } | Self::Scroll { x, y, .. } = self {
             ensure!(
@@ -192,6 +220,10 @@ trait Window {
     }
     async fn controls(&self, frame: Option<&Frame>, expected: Option<&str>) -> Controls;
     fn check_pointer(&self) -> Result<()>;
+    fn approved(&mut self) -> Result<()> {
+        Ok(())
+    }
+    fn dispatched(&mut self) {}
     fn apply(&mut self, frame: &Frame, action: &Action, label: Option<&str>) -> Result<()>;
 }
 
@@ -199,8 +231,8 @@ trait Window {
 // The exact account and model remain pinned for all later decisions.
 #[derive(Default)]
 struct Planner {
-    discovery: Option<AbortOnDropHandle<Result<Bamboo>>>,
-    selected: Option<Bamboo>,
+    discovery: Option<AbortOnDropHandle<Result<ModelClient>>>,
+    selected: Option<ModelClient>,
 }
 
 impl Planner {
@@ -208,11 +240,11 @@ impl Planner {
         let port = options.port.unwrap_or(9562);
         let model = options.model.clone();
         self.discovery = Some(AbortOnDropHandle::new(tokio::spawn(async move {
-            Bamboo::connect(port, model.as_deref()).await
+            ModelClient::connect(port, model.as_deref()).await
         })));
     }
 
-    async fn model(&mut self, options: &Options) -> Result<&Bamboo> {
+    async fn model(&mut self, options: &Options) -> Result<&ModelClient> {
         ensure!(
             !options.local_only && !options.local_match && !options.ocr,
             "local-only mode could not resolve the button or verify the expected status"
@@ -304,7 +336,26 @@ async fn text_target(
 }
 
 impl Options {
+    pub(crate) fn executing_window(&self) -> bool {
+        self.window.is_some() && self.execute
+    }
+
     fn shared_port(&self) -> Result<Option<u16>> {
+        if self.local_only {
+            return Ok(None);
+        }
+        if !self.shared {
+            match config::load()?.semantic.mode {
+                Mode::Local => return Ok(None),
+                Mode::Shared => {
+                    ensure!(
+                        crate::MINILM_KEY.get().is_some(),
+                        "shared MiniLM session unavailable"
+                    );
+                }
+                _ => {}
+            }
+        }
         self.resolve_shared_port(
             std::env::var_os("BAMBOO_MINILM_PORT").as_deref(),
             crate::MINILM_KEY.get().is_some(),
@@ -374,6 +425,7 @@ async fn initial_plan(
     client: &mut Planner,
     window: &mut impl Window,
     history: &mut history::History,
+    panel: Option<&mut overlay::Turn>,
 ) -> Result<(Plan, Option<Frame>)> {
     if options.local_match || options.ocr {
         return match_target(options, native, window).await;
@@ -386,10 +438,6 @@ async fn initial_plan(
     if let Some(saved) = history.recall(native, options).await? {
         return Ok((saved, None));
     }
-    ensure!(
-        !options.local_only,
-        "local-only mode could not resolve the button"
-    );
     if options.stream && native.complete && !native.buttons.is_empty() {
         if let Some(target) = Target::simple(&options.goal) {
             if options.shared_port()?.is_some() || semantic::installed() {
@@ -399,6 +447,25 @@ async fn initial_plan(
                 return Ok((plan, None));
             }
         }
+    }
+    ensure!(
+        !options.local_only,
+        "local-only mode could not resolve the button"
+    );
+    if let Some(ui) = panel {
+        let model = client.model(options).await?;
+        let prompt = if model.supports_vision() {
+            tr(
+                "Share button labels and, if needed, window images for this task?",
+                "允许为这次操作发送按钮名称和必要的窗口截图？",
+            )
+        } else {
+            tr(
+                "Share button labels for this task?",
+                "允许为这次操作发送按钮名称？",
+            )
+        };
+        ui.confirm(prompt.into()).await?;
     }
     let labels = native.labels();
     if options.vision || labels.is_empty() {
@@ -455,7 +522,16 @@ async fn next_frame(window: &mut impl Window, plan: &mut Plan, execute: bool) ->
 async fn session(
     options: &Options,
     window: &mut impl Window,
+    approval: impl tokio::io::AsyncBufRead + Unpin,
+) -> Result<()> {
+    supervised(options, window, approval, None).await
+}
+
+async fn supervised(
+    options: &Options,
+    window: &mut impl Window,
     mut approval: impl tokio::io::AsyncBufRead + Unpin,
+    mut panel: Option<&mut overlay::Turn>,
 ) -> Result<()> {
     let discovery = std::time::Instant::now();
     window.check_pointer()?;
@@ -486,8 +562,15 @@ async fn session(
         return Ok(());
     }
 
-    let (mut plan, mut prepared) =
-        initial_plan(options, &native, &mut client, window, &mut history).await?;
+    let (mut plan, mut prepared) = initial_plan(
+        options,
+        &native,
+        &mut client,
+        window,
+        &mut history,
+        panel.as_deref_mut(),
+    )
+    .await?;
     window.check_pointer()?;
     if options.execute && history.suggested() {
         eprintln!("Similarity can miss negation or conditions. Type reuse to review this sequence, or press Return to cancel.");
@@ -645,10 +728,17 @@ async fn session(
                         || (label.is_some() && last_label.is_some() && last_label != label),
                     "repeated action blocked"
                 );
-                eprintln!("Type yes to perform this action, or press Return to stop.");
-                let mut answer = String::new();
-                approval.read_line(&mut answer).await?;
-                ensure!(answer.trim() == "yes", "cancelled");
+                let cue = overlay::Cue::new(decision.point(&frame)?);
+                if let Some(ui) = panel.as_deref_mut() {
+                    let prompt = decision.prompt(label.as_deref());
+                    ui.confirm(prompt).await?;
+                    window.approved()?;
+                } else {
+                    eprintln!("Type yes to perform this action, or press Return to stop.");
+                    let mut answer = String::new();
+                    approval.read_line(&mut answer).await?;
+                    ensure!(answer.trim() == "yes", "cancelled");
+                }
                 let execution = std::time::Instant::now();
                 let current = window.observe().await?;
                 ensure!(
@@ -681,6 +771,12 @@ async fn session(
                 history.check_scope(window)?;
                 window.check_pointer()?;
                 window.apply(&frame, &decision, label.as_deref())?;
+                window.dispatched();
+                cue.dispatched(if let Action::Scroll { lines, .. } = &decision {
+                    Some(*lines)
+                } else {
+                    None
+                });
                 eprintln!(
                     "Confirmed input dispatched in {} ms.",
                     execution.elapsed().as_millis()
@@ -792,7 +888,8 @@ async fn search_query(options: &Options) -> Result<(SearchEngine, String)> {
     let (named, query) = if options.search {
         (None, options.goal.clone())
     } else {
-        let model = Bamboo::connect(options.port.unwrap_or(9562), options.model.as_deref()).await?;
+        let model =
+            ModelClient::connect(options.port.unwrap_or(9562), options.model.as_deref()).await?;
         let started = std::time::Instant::now();
         let decision = model.interpret_search(&options.goal).await?;
         eprintln!("Planning took {} ms.", started.elapsed().as_millis());
@@ -814,7 +911,72 @@ async fn search_query(options: &Options) -> Result<(SearchEngine, String)> {
     Ok((engine, query))
 }
 
-pub async fn run(options: Options) -> Result<()> {
+pub(crate) fn direct_request(goal: &str) -> bool {
+    [
+        "点击",
+        "请点击",
+        "按下",
+        "Click ",
+        "click ",
+        "Press ",
+        "press ",
+    ]
+    .iter()
+    .any(|prefix| goal.starts_with(prefix))
+}
+
+pub(crate) async fn panel(
+    pid: i32,
+    id: u64,
+    goal: &str,
+    local: bool,
+    cancel: tokio_util::sync::CancellationToken,
+    ui: &mut overlay::Turn,
+) -> Result<String> {
+    let mut desktop = Desktop::panel(pid, id, cancel).await?;
+    let options = Options {
+        window: Some(desktop.title().into()),
+        goal: goal.into(),
+        execute: true,
+        stream: true,
+        local_only: local,
+        max_steps: 6,
+        port: None,
+        model: None,
+        engine: None,
+        search: false,
+        shared: false,
+        local_match: false,
+        ocr: false,
+        vision: false,
+        prewarm: false,
+        jiandu: None,
+        routines_dir: None,
+        similar_routines: false,
+        expect: None,
+    };
+    supervised(&options, &mut desktop, tokio::io::empty(), Some(ui)).await?;
+    Ok(tr("The operation has ended.", "操作已结束。").into())
+}
+
+pub async fn run(mut options: Options) -> Result<()> {
+    if !options.local_only && !options.search {
+        let backend = config::load()?.backend;
+        ensure!(
+            options.port.is_none() || matches!(backend, Backend::Bamboo {}) || options.shared,
+            "--port is specific to Bamboo"
+        );
+        if matches!(backend, Backend::Local {} | Backend::Acp { .. }) {
+            ensure!(
+                options.window.is_some()
+                    && !options.vision
+                    && options.model.is_none()
+                    && !options.shared,
+                "use a local window action, --search, or nova acp for this backend"
+            );
+            options.local_only = true;
+        }
+    }
     ensure!(
         !options.goal.trim().is_empty() && options.goal.len() <= 8192,
         "provide a window and a task of at most 8192 bytes"

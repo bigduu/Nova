@@ -66,7 +66,7 @@ async fn fixture(
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (
         Options {
-            port,
+            port: Some(port),
             model: None,
             list_tools: false,
             mcp_server: Some(SERVER.into()),
@@ -309,4 +309,12 @@ async fn verification_remaps_only_the_unchanged_native_tool_and_matching_generat
     args["snapshot_id"] = json!("ax-1-1");
     read["arguments"]["window"] = json!("   ");
     assert!(Verification::prepare(tool, &read, args.as_object().unwrap()).is_err());
+}
+
+#[tokio::test]
+async fn standalone_sessions_expose_only_native_tools() {
+    let tools = Tools::new(None).await.unwrap();
+    let native = tools.discover(None).await.unwrap();
+    assert!(!native.is_empty() && native.iter().all(Tool::native));
+    assert!(tools.discover(Some(SERVER)).await.unwrap().is_empty());
 }

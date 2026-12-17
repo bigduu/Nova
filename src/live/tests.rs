@@ -156,7 +156,9 @@ async fn host(replies: Vec<&'static str>) -> (u16, Arc<Mutex<Vec<Value>>>) {
 #[tokio::test]
 async fn pinned_gateway_receives_fresh_frame_after_confirmed_action() {
     let (port, requests) = host(vec![VISION, CLICK, r#"{"action":"done"}"#]).await;
-    assert!(Bamboo::connect(port, Some("other/model")).await.is_err());
+    assert!(ModelClient::connect(port, Some("other/model"))
+        .await
+        .is_err());
     assert!(requests.lock().unwrap().is_empty());
     let mut window = Fake::default();
     session(
@@ -390,7 +392,7 @@ async fn small_delta_is_verification_only_and_can_request_full_context() {
         ..options()
     };
     let (port, requests) = host(vec![r#"{"action":"full"}"#, r#"{"action":"done"}"#, CLICK]).await;
-    let client = Bamboo::connect(port, None).await.unwrap();
+    let client = ModelClient::connect(port, None).await.unwrap();
     let result = client
         .decide(
             &opts,

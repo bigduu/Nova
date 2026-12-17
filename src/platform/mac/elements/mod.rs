@@ -42,6 +42,7 @@ mod hittest;
 mod model;
 mod semantic;
 mod target;
+pub use target::active_window_id;
 mod walk;
 mod warmth;
 
@@ -72,6 +73,16 @@ use crate::platform::{
     ElementHandle, UiReadError, UiSnapshot, UiSnapshotOptions, UiTarget, UiTree,
 };
 
+/// Read controls for a single Live window, without application menu entries
+/// or handles for later MCP activation.
+pub fn read_live_snapshot(
+    target: &UiTarget,
+    options: UiSnapshotOptions,
+) -> Result<UiSnapshot, UiReadError> {
+    semantic::read_snapshot(target, options, semantic::Scope::LiveWindow)
+        .map(|(snapshot, _)| snapshot)
+}
+
 /// The macOS [`UiTree`]: Set-of-Mark discovery + query-driven AX actions,
 /// forwarding onto the moved `discover`/`actions`/`debug`/`model`/`warmth`
 /// free functions — none of their logic changed, only how it's reached.
@@ -92,7 +103,8 @@ impl UiTree for MacUiTree {
         target: &UiTarget,
         options: UiSnapshotOptions,
     ) -> Result<UiSnapshot, UiReadError> {
-        let (mut snapshot, handles) = semantic::read_snapshot(target, options)?;
+        let (mut snapshot, handles) =
+            semantic::read_snapshot(target, options, semantic::Scope::Application)?;
         for (collected, handle) in snapshot.nodes.iter_mut().zip(handles) {
             if let Some((handle, anchor)) = handle {
                 collected.handle = Some(Box::new(MacElementHandle::for_semantic(handle, anchor)));

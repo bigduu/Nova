@@ -26,7 +26,7 @@ pub fn run_app_process(
 /// The menu-bar app needs AppKit event dispatch as well as CF notifications.
 /// Keep this separate from the no-UI service loop used by direct transports
 /// and resident discovery tests: those must not create an NSApplication.
-pub(crate) fn pump_application(app: &objc2_app_kit::NSApplication) {
+pub fn pump_application(app: &objc2_app_kit::NSApplication) {
     use objc2_app_kit::NSEventMask;
     use objc2_foundation::{NSDate, NSDefaultRunLoopMode};
     objc2::rc::autoreleasepool(|_| {

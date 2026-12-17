@@ -1,0 +1,460 @@
+//! Native Nova panel. AppKit owns the field editor (including IME composition).
+//! This view can share the menu app's main loop or run standalone.
+use super::{controls::*, Ui};
+use anyhow::{Context, Result};
+use objc2::{
+    define_class, msg_send,
+    rc::Retained,
+    runtime::{ProtocolObject, Sel},
+    sel, DefinedClass, MainThreadOnly,
+};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSBezierPath, NSColor,
+    NSControl, NSControlTextEditingDelegate, NSEvent, NSEventModifierFlags, NSEventType,
+    NSFloatingWindowLevel, NSFont, NSPanel, NSScreen, NSScrollView, NSTextField,
+    NSTextFieldDelegate, NSTextView, NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
+};
+use objc2_foundation::{
+    MainThreadMarker, NSNotification, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString,
+};
+use std::cell::{Cell, RefCell};
+
+const ORB: f64 = 56.0;
+const WIDTH: f64 = 440.;
+const BAR: f64 = 58.;
+const GAP: f64 = 8.;
+
+fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+}
+
+define_class!(
+    // SAFETY: NSPanel has no special subclass requirements. This borderless
+    // panel accepts a first responder so the native text field can be edited.
+    #[unsafe(super = NSPanel)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Cell<usize>]
+    struct NovaLivePanel;
+
+    unsafe impl NSObjectProtocol for NovaLivePanel {}
+    impl NovaLivePanel {
+        #[unsafe(method(performKeyEquivalent:))]
+        fn shortcut(&self, event: &NSEvent) -> bool {
+            let flags = event.modifierFlags();
+            if event.r#type() == NSEventType::KeyDown && flags.contains(NSEventModifierFlags::Command)
+                && !flags.intersects(NSEventModifierFlags::Control | NSEventModifierFlags::Option | NSEventModifierFlags::Shift)
+            {
+                let key = event.charactersIgnoringModifiers().map(|k| k.to_string()).unwrap_or_default();
+                let editor = self.firstResponder().and_then(|r| r.downcast::<NSTextView>().ok());
+                // SAFETY: NSTextView implements NSTextInputClient. Never mistake
+                // an IME candidate acceptance for a desktop action approval.
+                let composing = editor.as_ref().is_some_and(|e| unsafe { msg_send![&**e, hasMarkedText] });
+                if !composing {
+                    let command = match key.as_str() {
+                        "w" => Some(QUIT),
+                        "\r" | "\u{3}" => Some(APPROVE),
+                        _ => None,
+                    };
+                    if let Some(tag) = command {
+                        if !event.isARepeat() { self.ivars().set(tag); }
+                        return true.into();
+                    }
+                    if let Some(editor) = editor {
+                        // An accessory app may lack an Edit menu. Route these
+                        // shortcuts only to the active native text responder.
+                        // SAFETY: AppKit edit actions accept a nil sender.
+                        unsafe {
+                            match key.as_str() {
+                                "a" => editor.selectAll(None),
+                                "c" => editor.copy(None),
+                                "x" if editor.isEditable() => editor.cut(None),
+                                "v" if editor.isEditable() => editor.pasteAsPlainText(None),
+                                _ => return msg_send![super(self), performKeyEquivalent: event],
+                            }
+                        }
+                        return true.into();
+                    }
+                }
+            }
+            // SAFETY: forward all non-Nova shortcuts to NSPanel.
+            unsafe {msg_send![super(self), performKeyEquivalent: event]}
+        }
+
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key_window(&self) -> bool { true }
+
+        #[unsafe(method(canBecomeMainWindow))]
+        fn can_become_main_window(&self) -> bool { false }
+    }
+);
+
+#[derive(Default)]
+struct Surface {
+    action: Cell<usize>,
+    edited: Cell<bool>,
+    drag: Cell<Option<(NSPoint, NSPoint)>>,
+    moved: Cell<bool>,
+}
+
+define_class!(
+    // SAFETY: NSView's designated initializer is used. Target actions only
+    // enqueue events; ticking the panel performs all controller mutations.
+    #[unsafe(super = NSView)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Surface]
+    struct NovaLiveSurface;
+    unsafe impl NSObjectProtocol for NovaLiveSurface {}
+    unsafe impl NSControlTextEditingDelegate for NovaLiveSurface {
+        // NSTextView handles IME candidates before forwarding editing commands.
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        unsafe fn command(&self, _: &NSControl, _: &NSTextView, selector: Sel) -> bool {
+            if selector == sel!(insertNewline:) {
+                let repeated = self.window().and_then(|w| w.currentEvent()).is_some_and(|event|
+                    event.r#type() == NSEventType::KeyDown && event.isARepeat());
+                if !repeated { self.ivars().action.set(START); }
+            } else if selector == sel!(cancelOperation:) {
+                self.ivars().action.set(STOP);
+            } else {
+                return false.into();
+            }
+            true
+        }
+
+        #[unsafe(method(controlTextDidChange:))]
+        fn changed(&self, _note: &NSNotification) {
+            self.ivars().edited.set(true);
+        }
+    }
+    unsafe impl NSTextFieldDelegate for NovaLiveSurface {}
+
+    impl NovaLiveSurface {
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _dirty: NSRect) {
+            if self.bounds().size.width <= ORB {
+                draw_orb(0., 0., ORB);
+            } else {
+                draw_background(self.bounds());
+            }
+        }
+
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first(&self, _event: Option<&NSEvent>) -> bool { true }
+
+        #[unsafe(method(mouseDown:))]
+        fn pressed(&self, _event: &NSEvent) {
+            if let Some(win) = self.window() {
+                self.ivars().drag.set(Some((NSEvent::mouseLocation(),win.frame().origin)));
+                self.ivars().moved.set(false);
+            }
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn dragged(&self, _event: &NSEvent) {
+            if let (Some((mouse,origin)), Some(win)) = (self.ivars().drag.get(), self.window()) {
+                let p = NSEvent::mouseLocation();
+                let (dx,dy) = (p.x - mouse.x, p.y - mouse.y);
+                if dx.hypot(dy) >= 3. || self.ivars().moved.get() {
+                    self.ivars().moved.set(true);
+                    win.setFrameOrigin(NSPoint::new(origin.x + dx, origin.y + dy));
+                }
+            }
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn released(&self, event: &NSEvent) {
+            let p = event.locationInWindow();
+            if self.ivars().drag.take().is_some() && !self.ivars().moved.get() && p.y < BAR && p.x < ORB {
+                self.ivars().action.set(FOLD);
+            }
+        }
+    }
+);
+
+fn draw_background(bounds: NSRect) {
+    // Keep the text fully opaque while the app behind the pill remains visible.
+    let pane = |frame, radius| {
+        NSColor::windowBackgroundColor()
+            .colorWithAlphaComponent(0.86)
+            .set();
+        let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(frame, radius, radius);
+        path.fill();
+        NSColor::separatorColor().set();
+        path.setLineWidth(0.65);
+        path.stroke();
+    };
+    pane(rect(0., 0., WIDTH, BAR), BAR / 2.);
+    draw_orb(10., 10., 38.);
+    if bounds.size.height > BAR {
+        pane(
+            rect(0., BAR + GAP, WIDTH, bounds.size.height - BAR - GAP),
+            18.,
+        );
+    }
+}
+
+fn draw_orb(left: f64, bottom: f64, size: f64) {
+    let k = size / ORB;
+    let point = |x, y| NSPoint::new(left + x * k, bottom + y * k);
+    NSColor::colorWithSRGBRed_green_blue_alpha(0.04, 0.20, 0.19, 0.9).set();
+    NSBezierPath::bezierPathWithOvalInRect(rect(left + k, bottom + k, 54. * k, 54. * k)).fill();
+    NSColor::colorWithSRGBRed_green_blue_alpha(0.59, 1., 0.83, 1.).set();
+    let star = NSBezierPath::bezierPath();
+    star.moveToPoint(point(28., 45.));
+    for (x, y) in [
+        (32., 32.),
+        (45., 28.),
+        (32., 24.),
+        (28., 11.),
+        (24., 24.),
+        (11., 28.),
+        (24., 32.),
+    ] {
+        star.lineToPoint(point(x, y));
+    }
+    star.closePath();
+    star.fill();
+    NSBezierPath::bezierPathWithOvalInRect(rect(left + 36. * k, bottom + 36. * k, 5. * k, 5. * k))
+        .fill();
+}
+
+pub(super) struct Panel {
+    window: Retained<NovaLivePanel>,
+    surface: Retained<NovaLiveSurface>,
+    input: Retained<NSTextField>,
+    scroll: Retained<NSScrollView>,
+    status: Retained<NSTextField>,
+    message: Retained<NSTextView>,
+    controls: RefCell<Controls>,
+}
+
+impl Panel {
+    pub(super) fn new(ui: Ui, mtm: MainThreadMarker) -> Result<Self> {
+        let screen = NSScreen::mainScreen(mtm)
+            .context("No display for Nova Live")?
+            .visibleFrame();
+        let frame = rect(
+            screen.origin.x + screen.size.width - ORB - 28.,
+            screen.origin.y + 64.,
+            ORB,
+            ORB,
+        );
+        // SAFETY: standard NSPanel initializer. Keep an owning reference until close.
+        let allocated = NovaLivePanel::alloc(mtm).set_ivars(Cell::new(0));
+        let window: Retained<NovaLivePanel> = unsafe {
+            msg_send![super(allocated),
+                initWithContentRect: frame,
+                styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+                backing: NSBackingStoreType::Buffered, defer: false]
+        };
+        // SAFETY: Panel retains the native window.
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setTitle(&NSString::from_str("Nova Live"));
+        window.setOpaque(false);
+        window.setBackgroundColor(Some(&NSColor::clearColor()));
+        window.setHidesOnDeactivate(false);
+        window.setFloatingPanel(true);
+        window.setLevel(NSFloatingWindowLevel);
+        window.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+        let allocated = NovaLiveSurface::alloc(mtm).set_ivars(Surface::default());
+        // SAFETY: designated NSView initializer.
+        let surface: Retained<NovaLiveSurface> =
+            unsafe { msg_send![super(allocated), initWithFrame: rect(0.,0.,ORB,ORB)] };
+        window.setContentView(Some(&surface));
+        surface.setToolTip(Some(&NSString::from_str(tr(
+            "Click to toggle · drag to move · ⌘W to close",
+            "点击收起或展开，拖动移动，⌘W 关闭",
+        ))));
+        let input = NSTextField::textFieldWithString(&NSString::from_str(""), mtm);
+        input.setFrame(rect(59., 16., WIDTH - 79., 24.));
+        input.setFont(Some(&NSFont::systemFontOfSize(17.)));
+        input.setUsesSingleLineMode(true);
+        input.setBezeled(false);
+        input.setDrawsBackground(false);
+        input.setBordered(false);
+        input.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
+        input.setPlaceholderString(Some(&NSString::from_str(tr(
+            "Ask a question or give Nova a task…",
+            "问我，或让我帮你操作…",
+        ))));
+        input.setHidden(true);
+        // SAFETY: surface is retained until the delegate has been detached.
+        unsafe { input.setDelegate(Some(ProtocolObject::from_ref(&*surface))) }
+        surface.addSubview(&input);
+        let status = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+        status.setFont(Some(&NSFont::systemFontOfSize(13.)));
+        status.setFrame(rect(17., BAR + GAP + 9., WIDTH - 34., 21.));
+        status.setHidden(true);
+        surface.addSubview(&status);
+        let scroll = NSTextView::scrollableTextView(mtm);
+        scroll.setHasVerticalScroller(true);
+        scroll.setAutohidesScrollers(true);
+        scroll.setDrawsBackground(false);
+        scroll.setHidden(true);
+        let message = scroll
+            .documentView()
+            .and_then(|v| v.downcast::<NSTextView>().ok())
+            .context("Cannot initialize Nova Live output")?;
+        message.setEditable(false);
+        message.setSelectable(true);
+        message.setFont(Some(&NSFont::systemFontOfSize(16.)));
+        message.setDrawsBackground(false);
+        message.setTextContainerInset(NSSize::new(0., 0.));
+        surface.addSubview(&scroll);
+        let this = Self {
+            window,
+            surface,
+            input,
+            scroll,
+            status,
+            message,
+            controls: RefCell::new(Controls::new(ui)),
+        };
+        this.window.orderFrontRegardless();
+        Ok(this)
+    }
+
+    fn resize(&self, w: f64, h: f64) {
+        let old = self.window.frame();
+        if old.size.width == w && old.size.height == h {
+            return;
+        }
+        let mut x = old.origin.x + old.size.width - w;
+        let mut y = old.origin.y + old.size.height.min(BAR) - h.min(BAR);
+        if let Some(screen) = self.window.screen() {
+            let f = screen.visibleFrame();
+            x = x.min(f.origin.x + f.size.width - w).max(f.origin.x);
+            y = y.min(f.origin.y + f.size.height - h).max(f.origin.y);
+        }
+        self.window.setFrame_display(rect(x, y, w, h), false);
+        self.surface.setNeedsDisplay(true);
+        self.window.invalidateShadow();
+    }
+
+    fn toggle(&self) {
+        if self.input.isHidden() {
+            self.controls.borrow_mut().capture_target(true);
+            self.input.setHidden(false);
+            self.render();
+            self.window.makeKeyAndOrderFront(None);
+            self.window.makeFirstResponder(Some(&self.input));
+        } else {
+            self.window.makeFirstResponder(None);
+            self.window.resignKeyWindow();
+            self.input.setHidden(true);
+            self.scroll.setHidden(true);
+            self.status.setHidden(true);
+            self.controls.borrow_mut().view.message.clear();
+            self.resize(ORB, ORB);
+        }
+    }
+
+    fn render(&self) {
+        if self.input.isHidden() {
+            return;
+        }
+        let controls = self.controls.borrow();
+        let v = &controls.view;
+        let lines = caption_lines(v);
+        let text_height = if lines == 0 {
+            0.
+        } else {
+            lines as f64 * 22. + 4.
+        };
+        let footer = if v.approval.is_some() { 38. } else { 12. };
+        let extra = if v.approval.is_some() || lines > 0 {
+            GAP + footer + text_height + if lines > 0 { 14. } else { 0. }
+        } else {
+            0.
+        };
+        self.resize(WIDTH, BAR + extra);
+        self.status.setHidden(v.approval.is_none());
+        self.status.setStringValue(&NSString::from_str(tr(
+            "⌘↩ Approve once     Esc Stop",
+            "⌘↩ 确认这一步     Esc 停止",
+        )));
+        self.scroll.setHidden(lines == 0);
+        if lines > 0 {
+            self.scroll
+                .setFrame(rect(12., BAR + GAP + footer, WIDTH - 24., text_height));
+            self.message.setString(&NSString::from_str(&v.message));
+            let cursor = if v.approval.is_some() {
+                0
+            } else {
+                v.message.encode_utf16().count()
+            };
+            self.message.scrollRangeToVisible(NSRange::new(cursor, 0));
+        }
+    }
+
+    pub(super) fn tick(&self) -> bool {
+        let mut action = self.surface.ivars().action.take();
+        let shortcut = self.window.ivars().take();
+        if shortcut != 0 {
+            action = shortcut;
+        }
+        if action == QUIT {
+            return false;
+        }
+        let mut controls = self.controls.borrow_mut();
+        if self.input.isHidden() || !self.window.isKeyWindow() {
+            controls.capture_target(false);
+        }
+        let edited = self.surface.ivars().edited.take() && controls.view.running;
+        if edited {
+            controls.stop();
+        }
+        if matches!(action, FOLD | STOP) {
+            if controls.view.running {
+                controls.stop();
+            } else {
+                drop(controls);
+                self.toggle();
+                return true;
+            }
+        } else if action != 0 && !edited && !self.input.isHidden() {
+            let text = self
+                .input
+                .currentEditor()
+                .map(|v| v.string())
+                .unwrap_or_else(|| self.input.stringValue());
+            controls.action(action, text.to_string());
+        }
+        let refresh = controls.update() || edited || action != 0;
+        drop(controls);
+        if refresh {
+            self.render();
+        }
+        true
+    }
+}
+
+impl Drop for Panel {
+    fn drop(&mut self) {
+        self.controls.get_mut().stop();
+        // SAFETY: disconnect the delegates while the view hierarchy is live.
+        unsafe {
+            self.input.setDelegate(None);
+        }
+        self.window.close();
+    }
+}
+
+pub(super) fn run(ui: Ui) -> Result<()> {
+    use nova::platform::mac::{cursor_overlay::CursorOverlay, event_loop::pump_application};
+    let mtm = MainThreadMarker::new().context("Nova Live needs the main thread")?;
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    app.finishLaunching();
+    let cursor = CursorOverlay::new(mtm);
+    let panel = Panel::new(ui, mtm)?;
+    while objc2::rc::autoreleasepool(|_| {
+        pump_application(&app);
+        cursor.tick();
+        panel.tick()
+    }) {}
+    cursor.stop();
+    Ok(())
+}

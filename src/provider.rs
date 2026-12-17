@@ -1,19 +1,35 @@
-//! A loopback-only, stateless client. Provider credentials stay with Bamboo.
+//! HTTP planning with a pinned provider and optional, loopback-only Bamboo tools.
+//! Provider credentials are attached only to the selected completion endpoint.
 mod stream;
 
+use crate::config::{self, Backend};
 use anyhow::{bail, ensure, Context, Result};
-use reqwest::{Client, RequestBuilder};
+use reqwest::{
+    header::{HeaderValue, AUTHORIZATION},
+    Client, RequestBuilder, Url,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]
-pub(crate) struct Bamboo {
-    host: Host,
+pub(crate) struct ModelClient {
+    client: Client,
+    endpoint: Url,
+    provider: Provider,
     model: String,
 }
 
 #[derive(Clone)]
+enum Provider {
+    Bamboo,
+    Compatible {
+        base_url: String,
+        api_key_env: Option<String>,
+        vision: bool,
+    },
+}
+
 pub(crate) struct Host {
     client: Client,
     url: String,
@@ -24,11 +40,14 @@ async fn response(request: RequestBuilder, limit: usize) -> Result<Value> {
 }
 
 async fn send(request: RequestBuilder) -> Result<reqwest::Response> {
-    let response = request.send().await.context("Bamboo request failed")?;
+    let response = request
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("HTTP request failed"))?;
     ensure!(
         response.status().is_success(),
-        "Bamboo returned HTTP {}",
-        response.status()
+        "Server returned HTTP {}",
+        response.status().as_u16()
     );
     Ok(response)
 }
@@ -38,15 +57,16 @@ async fn read_json<T: DeserializeOwned>(
     limit: usize,
 ) -> Result<T> {
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        ensure!(
-            body.len() + chunk.len() <= limit,
-            "Bamboo response too large"
-        );
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| anyhow::anyhow!("HTTP response interrupted"))?
+    {
+        ensure!(body.len() + chunk.len() <= limit, "HTTP response too large");
         body.extend_from_slice(&chunk);
     }
     // Typed decoding errors may quote text supplied by the provider.
-    serde_json::from_slice(&body).map_err(|_| anyhow::anyhow!("invalid Bamboo response"))
+    serde_json::from_slice(&body).map_err(|_| anyhow::anyhow!("invalid JSON response"))
 }
 
 // Match the catalog selection, never pick an account or a newer model
@@ -61,14 +81,58 @@ fn deepseek_flash(name: &str) -> bool {
             })
 }
 
+fn client() -> Result<Client> {
+    Ok(Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .retry(reqwest::retry::never())
+        .timeout(Duration::from_secs(45))
+        .resolve("localhost", std::net::SocketAddr::from(([127, 0, 0, 1], 0)))
+        .build()?)
+}
+
+fn completions_url(base: &str) -> Result<Url> {
+    ensure!(
+        !base.contains(['\\', '@']) && !base.chars().any(|c| c.is_whitespace() || c.is_control()),
+        "invalid provider base_url"
+    );
+    let mut url = Url::parse(base).context("invalid provider base_url")?;
+    let loopback = url.host_str().is_some_and(|name| {
+        matches!(name, "localhost" | "[::1]")
+            || name
+                .parse::<std::net::Ipv4Addr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    ensure!(
+        (url.scheme() == "https" || (loopback && url.scheme() == "http"))
+            && url.host().is_some()
+            && url.port() != Some(0)
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "use an HTTPS or loopback HTTP base_url without credentials, query or fragment"
+    );
+    url.path_segments_mut()
+        .map_err(|_| anyhow::anyhow!("invalid provider base_url"))?
+        .pop_if_empty()
+        .extend(["chat", "completions"]);
+    Ok(url)
+}
+
+fn bearer(key: &str) -> Result<HeaderValue> {
+    ensure!(
+        !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic()),
+        "invalid provider key"
+    );
+    let mut value = HeaderValue::from_str(&format!("Bearer {key}"))?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
 impl Host {
     pub(crate) fn new(port: u16) -> Result<Self> {
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .retry(reqwest::retry::never())
-            .timeout(Duration::from_secs(45))
-            .build()?;
+        let client = client()?;
         let url = format!("http://127.0.0.1:{port}");
         Ok(Self { client, url })
     }
@@ -122,8 +186,65 @@ impl Host {
     }
 }
 
-impl Bamboo {
+impl ModelClient {
     pub(crate) async fn connect(port: u16, expected: Option<&str>) -> Result<Self> {
+        Self::from_backend(config::load()?.backend, port, expected).await
+    }
+
+    pub(crate) async fn from_backend(
+        backend: Backend,
+        port: u16,
+        expected: Option<&str>,
+    ) -> Result<Self> {
+        match backend {
+            Backend::Bamboo {} => Self::discover(port, expected).await,
+            Backend::OpenaiCompatible {
+                base_url,
+                model,
+                api_key_env,
+                vision,
+            } => {
+                ensure!(
+                    !model.trim().is_empty()
+                        && !model.chars().any(char::is_control)
+                        && expected.is_none_or(|id| id == model),
+                    "configured provider model is invalid or does not match --model"
+                );
+                Ok(Self {
+                    client: client()?,
+                    endpoint: completions_url(&base_url)?,
+                    provider: Provider::Compatible {
+                        base_url,
+                        api_key_env,
+                        vision,
+                    },
+                    model,
+                })
+            }
+            Backend::Local {} => bail!("local mode has no model provider"),
+            Backend::Acp { .. } => bail!("ACP sessions cannot be used for HTTP model requests"),
+        }
+    }
+
+    pub(crate) fn name(&self) -> &'static str {
+        match self.provider {
+            Provider::Bamboo => "Bamboo",
+            Provider::Compatible { .. } => "OpenAI-compatible provider",
+        }
+    }
+
+    pub(crate) fn supports_vision(&self) -> bool {
+        match self.provider {
+            Provider::Bamboo => true,
+            Provider::Compatible { vision, .. } => vision,
+        }
+    }
+
+    fn disable_reasoning(&self) -> bool {
+        matches!(self.provider, Provider::Bamboo) && deepseek_flash(&self.model)
+    }
+
+    async fn discover(port: u16, expected: Option<&str>) -> Result<Self> {
         let host = Host::new(port)?;
         let url = format!("{}/openai/v1", host.url);
         let catalog = response(host.client.get(format!("{url}/models")), 4 * 1024 * 1024).await?;
@@ -145,7 +266,9 @@ impl Bamboo {
         );
         eprintln!("Bamboo model {model:?} selected.");
         Ok(Self {
-            host,
+            client: host.client,
+            endpoint: completions_url(&url)?,
+            provider: Provider::Bamboo,
             model: model.into(),
         })
     }
@@ -157,6 +280,14 @@ impl Bamboo {
         vision: bool,
         stream: bool,
     ) -> Result<RequestBuilder> {
+        ensure!(
+            !vision || self.supports_vision(),
+            "image sharing disabled for this provider"
+        );
+        ensure!(
+            content.is_string() || vision,
+            "text-only requests cannot contain image parts"
+        );
         let mut body = json!({
             "model":self.model, "stream":stream,
             "messages":[
@@ -164,16 +295,25 @@ impl Bamboo {
                 {"role":"user","content":content}
             ]
         });
-        if vision {
+        if vision && matches!(self.provider, Provider::Bamboo) {
             body["bamboo_require_vision"] = json!(true);
         }
-        if deepseek_flash(&self.model) {
+        if self.disable_reasoning() {
             body["reasoning_effort"] = json!("none");
         }
-        Ok(self
-            .host
-            .client
-            .post(format!("{}/openai/v1/chat/completions", self.host.url))
+        let mut request = self.client.post(self.endpoint.clone());
+        // Planner setup may be speculative. Read credentials only for real requests.
+        if let Provider::Compatible {
+            base_url,
+            api_key_env,
+            ..
+        } = &self.provider
+        {
+            if let Some(key) = config::secret(api_key_env.as_deref(), base_url)? {
+                request = request.header(AUTHORIZATION, bearer(&key)?);
+            }
+        }
+        Ok(request
             .header("Content-Type", "application/json")
             .body(serde_json::to_vec(&body)?))
     }
@@ -186,27 +326,22 @@ impl Bamboo {
     ) -> Result<T> {
         let started = Instant::now();
         let request = self.chat_request(instructions, content, vision, false)?;
-        let result = response(request, 64 * 1024).await?;
+        let result: stream::Envelope = read_json(send(request).await?, 64 * 1024).await?;
         eprintln!(
-            "Bamboo model round trip {} ms (requested reasoning_effort={}).",
+            "{} model round trip {} ms (requested reasoning_effort={}).",
+            self.name(),
             started.elapsed().as_millis(),
-            if deepseek_flash(&self.model) {
+            if self.disable_reasoning() {
                 "none"
             } else {
                 "default"
             }
         );
-        let choice = &result["choices"][0];
-        ensure!(
-            result["model"] == self.model
-                && choice["finish_reason"] == "stop"
-                && choice["message"]["tool_calls"].is_null(),
-            "unexpected or incomplete Bamboo model response"
-        );
-        let raw = choice["message"]["content"]
-            .as_str()
+        let raw = result
+            .buffered(self.response_model())?
+            .content
             .context("missing decision")?;
-        serde_json::from_str(raw).map_err(|_| anyhow::anyhow!("invalid action from Bamboo model"))
+        serde_json::from_str(&raw).map_err(|_| anyhow::anyhow!("invalid model decision"))
     }
 }
 
@@ -234,3 +369,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod compatible;

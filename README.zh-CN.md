@@ -26,10 +26,46 @@
 真实的 MCP 调用）。它在 Linux 上录制，因此不代表 macOS/Windows 原生桌面操作，不包含模型
 推理，也不是发布版二进制。复现说明里解释了 `--npx` 适配器和隔离浏览器的用法。
 
+## 桌面浮窗（开发预览）
+
+运行 `nova overlay`，或在 macOS 的 Nova.app 菜单中选择 **Show / Hide Nova Live**。
+拖动小球或左侧 Logo 移动浮窗，单击切换收起和展开。浮窗在普通应用上方，展开时只有
+Logo 和一行输入框。按回车提交，回答显示在上方，长回答可以滚动。按 Esc 停止，
+空闲时按 Esc 收起。用 ⌘W 或 Alt+F4 关闭浮窗。
+
+要操作应用，先切到该应用，再打开输入框，例如输入 `点击“搜索”`。Nova 自动识别前台窗口，
+显示虚拟光标。每次操作都需按 ⌘回车（Windows 为 Ctrl+Enter）确认。修改指令会停止当前任务。
+Nova 在确认后再次核对窗口、画面和控件。停止不会撤销已发出的操作。
+
+未配置时，浮窗只在本机匹配按钮。原有的 `nova live` 和 `nova agent` 命令仍默认使用 Bamboo。
+要启用回答，请在 `~/.nova/config.toml` 或 `NOVA_CONFIG` 指定的绝对路径配置后重启。
+以下示例直连兼容 OpenAI 的服务，请替换地址和模型 ID。
+
+```toml
+[backend]
+type = "openai-compatible"
+base_url = "http://127.0.0.1:3425/v1"
+model = "your-model-id"
+api_key_env = "NOVA_API_KEY"
+vision = false
+
+[desktop]
+floating_ball = true
+
+[semantic]
+mode = "auto"
+```
+
+- 只允许 HTTPS 或本机回环 HTTP。无需鉴权时删掉 `api_key_env`。需鉴权时指定以 `_KEY` 或 `_TOKEN` 结尾的环境变量名，或填 `"keychain"`。macOS 使用服务 `Nova Live`，账户为去掉尾部斜杠的地址。Windows 使用通用凭据 `Nova Live/<地址>`。请勿把密钥写进配置文件。
+- 问答将文本交给模型。浮窗需要发送按钮名或窗口图时会先征求本次任务授权。兼容服务只在 `vision = true` 时能接收截图。命令行预览也可能发送数据，离线执行请使用 `--local-only`。
+- 使用 Bamboo 时将整个 `[backend]` 替换为仅含 `type = "bamboo"` 的配置，默认连接本机 9562 端口。仅本机匹配用 `type = "local"`。Bamboo 仍可通过 `nova mcp` 操作桌面。
+- 使用 ACP 时将 `[backend]` 替换为 `type = "acp"`、`command = "/absolute/path/to/agent"` 和 `args = ["--acp"]`，按实际程序修改。Windows 需使用 .exe。浮窗或 `nova acp "你好"` 每次启动一个独立文本会话。Nova 使用临时工作目录，不授予工具、文件或屏幕访问。程序自身仍有系统权限，请仅使用可信程序。
+- `floating_ball` 只控制 Nova.app 启动时是否显示浮窗。可在 `[desktop]` 添加 `language = "zh"` 或 `"en"` 覆盖系统语言。语义匹配支持 `auto`、`shared` 和 `local`。自动模式可复用已配置的 Bamboo MiniLM 会话。本地模型依次从 `~/.nova/models/minilm-zh-en-v1`、`~/.bamboo/models/minilm-zh-en-v1` 和程序旁的 `models/minilm-zh-en-v1` 查找。
+
 ## Nova Agent（macOS 和 Windows v0.3.3 预览）
 
 运行 `nova agent --list-tools` 查看本机语义操作和 Bamboo 已发布的 MCP 工具。
-列出工具需要启动 Bamboo，无需调用模型。接入日历服务后可以尝试以下指令。
+只有使用 Bamboo 后端时才需要启动 Bamboo，其他后端只列出原生工具。列出工具无需调用模型。接入日历服务后可以尝试以下指令。
 
 ```sh
 nova agent "明天有哪些会议？"
@@ -57,7 +93,7 @@ Bamboo 源码版本，旧版本可能列得出工具，执行时返回 HTTP 404�
 
 1. **本地匹配**。完整指令如 `点击“开始”` 或 `click Start Demo` 命中唯一可用按钮时，
    直接在本机规划。预览无需截图。执行前后仍核对窗口和控件，每次输入都需确认。
-2. **文本规划**。需要语义理解时，Bamboo 收到任务、步骤上限和最多 48 个可用按钮名。
+2. **文本规划**。需要语义理解时，所配置的模型服务收到任务、步骤上限和最多 48 个可用按钮名。
    模型按编号跨语言选择按钮，文本请求不含截图或输入框内容。按钮名本身可能包含隐私。
    执行模式会在等待文本响应时同步在本机截取确认前的画面。
 3. **视觉规划**。没有可用按钮名、模型明确需要看图，或本地无法核验指定状态时，
@@ -213,7 +249,7 @@ python3 scripts/package-live-local.py --model-only minilm-zh-en-v1.zip
 完整状态文字，若已出现就不再操作。未指定时，本地或文本按钮计划只确认已发出点击。
 移动鼠标或按 Ctrl-C 可停止。
 
-文字规划和视觉规划使用同一个 Bamboo 视觉模型和账号。使用支持视觉模型发现的 Bamboo 版本，
+使用 Bamboo 时，文字规划和视觉规划使用同一个 Bamboo 视觉模型和账号。使用支持视觉模型发现的 Bamboo 版本，
 添加兼容 OpenAI 的 Magpie 服务（例如 `http://127.0.0.1:3425/v1`），把实际模型 ID
 （例如 `remote-magpie/auto/dashscope.deepseek-v4.1-flash-1214`）加入可用模型并设为
 视觉模型。可用 `--model` 指定其他模型 ID 或 `账号/模型`，用 `--port` 修改 Bamboo

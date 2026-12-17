@@ -1084,8 +1084,21 @@ fn click_cached_mark(
     if std::time::Instant::now() >= deadline {
         return Err("semantic action deadline elapsed before AX/UIA activation".to_string());
     }
+    // An AX press does not generate a mouse event. Only capture a visual
+    // hint for the resident app; never use it to dispatch or retry input.
+    #[cfg(target_os = "macos")]
+    let cue = crate::platform::mac::cursor_overlay::enabled()
+        .then(|| el.handle.current_center())
+        .flatten();
+    if std::time::Instant::now() >= deadline {
+        return Err("semantic action deadline elapsed before dispatch".into());
+    }
     let ax_err = match el.handle.click() {
         Ok(action) => {
+            #[cfg(target_os = "macos")]
+            if let Some(point) = cue {
+                crate::platform::mac::cursor_overlay::confirmed(point, None);
+            }
             return Ok(format!(
                 "route={} performed {action} on mark [{}] {} {:?} — no cursor movement",
                 semantic_action_route(),

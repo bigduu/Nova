@@ -24,7 +24,7 @@ const TOKENIZER: (&str, usize, &str) = (
 
 fn verified(dir: &Path, (name, size, digest): (&str, usize, &str)) -> Result<Vec<u8>> {
     let file = std::fs::File::open(dir.join(name)).with_context(|| {
-        format!("missing models/minilm-zh-en-v1/{name}, install the offline pack under ~/.bamboo")
+        format!("missing models/minilm-zh-en-v1/{name}, install the offline pack under ~/.nova")
     })?;
     ensure!(
         file.metadata()?.len() == size as u64,
@@ -129,6 +129,10 @@ fn unique_best(scores: &[f32]) -> Result<usize> {
 
 fn model_dir() -> Result<std::path::PathBuf> {
     if let Some(home) = std::env::home_dir() {
+        let own = home.join(".nova/models/minilm-zh-en-v1");
+        if own.try_exists()? {
+            return Ok(own);
+        }
         let shared = home.join(".bamboo").join("models").join("minilm-zh-en-v1");
         if shared.try_exists()? {
             return Ok(shared);

@@ -32,10 +32,50 @@ macOS/Windows desktop control or model reasoning. The reproduction notes explain
 the `--npx` adapter and isolated browser.
 
 
+## Floating desktop assistant (development preview)
+
+Run `nova overlay` or choose **Show / Hide Nova Live** from the Nova.app menu on macOS.
+Drag the orb or logo to move the translucent panel above ordinary windows. Click it
+to expand or collapse. Type in the single-line field and press Enter. Replies appear
+above the field and scroll if needed. Esc stops a turn or collapses an idle panel.
+Close it with ⌘W or Alt+F4.
+
+For desktop tasks, switch to the app first, then open the field and try `Click Search`.
+Nova detects the active window and marks the proposed location with a virtual cursor.
+Approve each action with ⌘Enter on macOS or Ctrl+Enter on Windows. Nova rechecks the
+window, frame and named control before dispatch. Editing stops the turn. Stopping
+leaves earlier actions in effect.
+
+With no config, the panel matches buttons locally. Existing `nova live` and
+`nova agent` commands still default to Bamboo. To enable answers, create
+`~/.nova/config.toml` or set `NOVA_CONFIG` to an absolute path and restart.
+Replace the example URL and model ID with those of your OpenAI-compatible service.
+
+```toml
+[backend]
+type = "openai-compatible"
+base_url = "http://127.0.0.1:3425/v1"
+model = "your-model-id"
+api_key_env = "NOVA_API_KEY"
+vision = false
+
+[desktop]
+floating_ball = true
+
+[semantic]
+mode = "auto"
+```
+
+- Use HTTPS or loopback HTTP. Omit `api_key_env` for unauthenticated endpoints. Otherwise name an environment variable ending in `_KEY` or `_TOKEN`, or specify `"keychain"`. Use macOS service `Nova Live` with the URL without a trailing slash as account, or Windows generic credential `Nova Live/<url>`. Keep secrets out of the file.
+- Chat sends entered text. The panel asks before sharing button labels or images for a desktop task. Compatible services can only receive images with `vision = true`. CLI previews can share data too. Use `--local-only` for offline window actions.
+- For Bamboo, replace the full `[backend]` section with just `type = "bamboo"` (loopback port 9562). Use `type = "local"` for offline matching. Bamboo can still use `nova mcp` to operate the desktop.
+- For ACP, replace the backend fields with `type = "acp"`, `command = "/absolute/path/to/agent"` and the appropriate `args = ["--acp"]`. Use an .exe on Windows. Each panel request or `nova acp "Hello"` starts a fresh text session in a temporary workspace. Nova delegates no tools, file or screen access. Only run trusted executables as they retain their own OS permissions.
+- `floating_ball` controls visibility at Nova.app startup only. Set `language = "en"` or `"zh"` under `[desktop]` to override the system language. Semantic modes are `auto`, `shared` and `local`. Auto can reuse a configured Bamboo MiniLM session. Local lookup tries `~/.nova/models/minilm-zh-en-v1`, then `~/.bamboo/models/minilm-zh-en-v1`, then `models/minilm-zh-en-v1` beside the executable.
+
 ## Nova Agent on macOS and Windows (v0.3.3 preview)
 
 Use `nova agent --list-tools` to inspect the local semantic controls and Bamboo's
-published MCP tools. Listing requires a running Bamboo host and skips inference.
+published MCP tools. Listing skips inference. Only the Bamboo backend needs a running host. Other backends list native tools only.
 For example, with a calendar service connected to Bamboo, try
 
 ```sh
@@ -74,7 +114,7 @@ With `--window`, Live selects a route automatically. Omit `--execute` for previe
    `点击“开始”` can select a unique enabled button without contacting Bamboo.
    Preview skips image capture. Execution still checks the window and control
    around each individual confirmation.
-2. **Text planning.** For semantic matching across languages, Bamboo receives
+2. **Text planning.** For semantic matching across languages, the configured provider receives
    the goal, step limit and up to 48 eligible button names. These names may be
    sensitive. The model selects numbered buttons. The text request omits
    screenshots and editable field values. During execution Nova captures the
@@ -269,7 +309,7 @@ status text. When that text is already present, Nova skips input. Without
 a status check, local and text plans only confirm dispatch of the requested
 presses. Move the pointer or press Ctrl-C to stop.
 
-Both text and visual planning use the same account and model selected
+With Bamboo, both text and visual planning use the same account and model selected
 through Bamboo Vision discovery. Configure an OpenAI-compatible account for Magpie (for example
 `http://127.0.0.1:3425/v1`), admit the exact gateway ID such as
 `remote-magpie/auto/dashscope.deepseek-v4.1-flash-1214`, and select it

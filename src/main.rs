@@ -2,12 +2,15 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
+mod acp;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod agent;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-mod bamboo;
+mod config;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod live;
+mod overlay;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod provider;
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 static MINILM_KEY: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
@@ -161,7 +164,12 @@ enum Commands {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Agent(agent::Options),
 
-    /// Plan a web search or operate one window via Bamboo (preview by default).
+    /// Start the floating Nova Live panel without an MCP host.
+    Overlay,
+    /// Send one text request to the configured ACP agent.
+    Acp { goal: String },
+
+    /// Plan a web search or operate one window (preview by default).
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Live(live::Options),
 
@@ -224,6 +232,8 @@ fn main() -> Result<()> {
         std::env::remove_var("BAMBOO_MINILM_KEY");
         MINILM_KEY.get_or_init(|| key);
     }
+
+    config::initialize();
 
     // Init logging — MUST go to stderr. In stdio transport, stdout is the
     // JSON-RPC channel; any log line written there corrupts the protocol stream
@@ -298,6 +308,15 @@ fn main() -> Result<()> {
         .build()
         .context("create Nova async runtime")?;
 
+    if let Some(Commands::Acp { goal }) = &cli.command {
+        let config::Backend::Acp { command, args } = config::load()?.backend else {
+            anyhow::bail!("configure an ACP backend in ~/.nova/config.toml");
+        };
+        let reply = runtime.block_on(acp::run(&command, &args, goal, |_| {}))?;
+        println!("{reply}");
+        return Ok(());
+    }
+
     // Managed clients share one cross-platform command. On macOS this must
     // return before ANY desktop bootstrap or permission diagnostics: changing
     // the MCP host must not move desktop work back into its TCC chain.
@@ -338,6 +357,12 @@ fn main() -> Result<()> {
     // `platform::windows::init_dpi_awareness`'s doc for why).
     platform_startup_bootstrap();
 
+    if matches!(cli.command, Some(Commands::Overlay)) {
+        let result = overlay::run(&runtime);
+        runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+        return result;
+    }
+
     // Shared capture daemon: serve capture requests over the per-user socket
     // (macOS only — see `maybe_run_capture_daemon`'s doc).
     maybe_run_capture_daemon(&cli);
@@ -351,7 +376,7 @@ fn main() -> Result<()> {
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     if let Some(Commands::Live(options)) = cli.command {
-        let result = run_desktop_service(&runtime, live::run(options));
+        let result = overlay::terminal(&runtime, options);
         // A takeover may cancel a pending terminal read. Never wait on stdin at exit.
         runtime.shutdown_background();
         return result;
@@ -381,7 +406,7 @@ fn main() -> Result<()> {
         if nova::app_service::is_bundled_executable() {
             return nova::platform::mac::event_loop::run_app_process(
                 runtime,
-                nova::platform::mac::status_menu::run,
+                overlay::run_resident,
             );
         }
         return run_desktop_service(&runtime, nova::app_service::run());

@@ -1,6 +1,6 @@
 //! Stream button IDs or short, user-supplied labels. Never queue pixel positions,
 //! arbitrary input, or an upload decision from an unfinished response.
-use super::{plan::valid_label, Bamboo, Controls, Options, Plan, Target};
+use super::{plan::valid_label, Controls, ModelClient, Options, Plan, Target};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::json;
@@ -25,7 +25,7 @@ For unsafe, negated, conditional, unrelated or unclear goals return ONLY {"actio
 enum Line {
     Press { press: [usize; 3] },
     Match { r#match: (usize, usize, String) },
-    Other(super::bamboo::OtherDecision),
+    Other(super::planning::OtherDecision),
 }
 
 // Only user-quoted names can extend the model's ID table. In particular,
@@ -81,8 +81,8 @@ impl Feed {
             let (step, total, target) = match serde_json::from_str(&raw)
                 .map_err(|_| anyhow::anyhow!("invalid streamed button proposal"))?
             {
-                Line::Other(super::bamboo::OtherDecision::Stop {}) => bail!("planner stopped"),
-                Line::Other(super::bamboo::OtherDecision::Vision {}) => {
+                Line::Other(super::planning::OtherDecision::Stop {}) => bail!("planner stopped"),
+                Line::Other(super::planning::OtherDecision::Vision {}) => {
                     ensure!(count.is_none(), "unexpected switch to vision");
                     count = Some(0);
                     continue;
@@ -129,7 +129,7 @@ impl Feed {
 
 impl Plan {
     pub(super) async fn streamed(
-        model: &Bamboo,
+        model: &ModelClient,
         options: &Options,
         labels: &[&str],
         native: &Controls,
@@ -167,10 +167,7 @@ impl Plan {
                 model.stream_lines(PROMPT, json!(content.to_string()), tx),
                 Feed::parse(lines, send, &labels, visible, limit, goal.as_deref()),
             )?;
-            eprintln!(
-                "Bamboo plan complete in {} ms.",
-                start.elapsed().as_millis()
-            );
+            eprintln!("Model plan complete in {} ms.", start.elapsed().as_millis());
             Ok(())
         }));
         let mut plan = Self {
