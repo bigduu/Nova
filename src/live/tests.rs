@@ -47,6 +47,7 @@ struct Fake {
     duplicate_ocr: bool,
     changed_scope: bool,
     first_press: Option<Arc<tokio::sync::Notify>>,
+    after_press_frame: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl Window for Fake {
@@ -63,6 +64,11 @@ impl Window for Fake {
 
     async fn observe(&mut self) -> Result<Frame> {
         self.observations += 1;
+        if self.inputs == 1 {
+            if let Some(signal) = &self.after_press_frame {
+                signal.notify_one();
+            }
+        }
         let changed = self.inputs > 0 || self.stale && self.observations > 1;
         Ok(Frame {
             jpeg: vec![u8::from(changed)],

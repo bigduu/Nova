@@ -414,7 +414,7 @@ async fn initial_plan(
     let choose = async {
         let model = client.model(options).await?;
         if options.stream {
-            Plan::streamed(model, options, &labels).await
+            Plan::streamed(model, options, &labels, native).await
         } else {
             model.choose_buttons(options, &labels).await
         }
@@ -432,6 +432,25 @@ async fn initial_plan(
         eprintln!("Button labels insufficient. Switching to visual planning.");
     }
     Ok((plan.unwrap_or_default(), frame))
+}
+
+// Only after a confirmed dispatch can we observe the next screen. If the
+// planner is still producing a name, overlap that work with local capture.
+// Never propose from a frame that sat waiting on a slow network response.
+async fn next_frame(window: &mut impl Window, plan: &mut Plan, execute: bool) -> Result<Frame> {
+    if !plan.pending.is_empty() || plan.feed.is_none() {
+        return planning_frame(window, execute).await;
+    }
+    let capture = async {
+        let frame = planning_frame(window, execute).await?;
+        Ok::<_, anyhow::Error>((frame, std::time::Instant::now()))
+    };
+    let ((), (frame, taken)) = tokio::try_join!(plan.receive(), capture)?;
+    window.check_pointer()?;
+    if taken.elapsed() > Duration::from_millis(100) {
+        return planning_frame(window, execute).await;
+    }
+    Ok(frame)
 }
 
 async fn session(
@@ -493,13 +512,9 @@ async fn session(
             std::time::Instant::now()
         };
         window.check_pointer()?;
-        if plan.pending.is_empty() && plan.feed.is_some() {
-            plan.receive().await?;
-            window.check_pointer()?;
-        }
         let frame = match prepared.take() {
             Some(frame) => frame,
-            None => planning_frame(window, options.execute).await?,
+            None => next_frame(window, &mut plan, options.execute).await?,
         };
         window.check_pointer()?;
         let reading = std::time::Instant::now();
@@ -669,13 +684,14 @@ async fn session(
                 }
                 verify_only |= last_planned_button;
                 let settled = tokio::time::Instant::now() + Duration::from_millis(200);
-                if let Some(expected) = options.expect.as_deref() {
-                    // A fresh local status read can finish a step without
-                    // taking another screenshot or waiting for a fixed delay.
+                let mut ready = false;
+                if options.expect.is_some() || !plan.pending.is_empty() || plan.feed.is_some() {
                     tokio::time::sleep(Duration::from_millis(35)).await;
-                    let status = window.controls(None, Some(expected)).await;
                     window.check_pointer()?;
-                    if status.expected_visible {
+                    let status = window.controls(None, options.expect.as_deref()).await;
+                    window.check_pointer()?;
+                    plan.check_stream().await?;
+                    if status.expected_visible && options.expect.is_some() {
                         if plan.feed.is_none() && plan.pending.is_empty() && status.complete {
                             history.verified(window, options).await;
                         }
@@ -685,8 +701,16 @@ async fn session(
                         );
                         return Ok(());
                     }
+                    if let (Some(pressed), Some(next)) = (label.as_deref(), plan.pending.front()) {
+                        ready = status.next_ready(&controls, pressed, next);
+                        if ready {
+                            eprintln!("Next button {next:?} available after transition. Rechecking window.");
+                        }
+                    }
                 }
-                tokio::time::sleep_until(settled).await;
+                if !ready {
+                    tokio::time::sleep_until(settled).await;
+                }
             }
         }
         last_label = label;

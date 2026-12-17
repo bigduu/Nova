@@ -171,3 +171,87 @@ fn new_flags_never_implicitly_enable_remote_access_or_memory() {
         assert!(cli(flags).is_err(), "{flags:?}");
     }
 }
+
+#[tokio::test]
+async fn capture_starts_before_the_future_button_line_arrives() {
+    // This server waits for the next observation, not just the first click.
+    // A serial receive-then-capture loop deadlocks here. Finish isn't visible
+    // on page one and only enters the table via the user's quoted label.
+    let signal = Arc::new(tokio::sync::Notify::new());
+    let port = gated_host(signal.clone(), LAST).await;
+    let opts = Options {
+        goal: "Please press Next, then press “Finish” on page two".into(),
+        max_steps: 2,
+        port: Some(port),
+        stream: true,
+        expect: Some("Success".into()),
+        ..options()
+    };
+    let mut window = Fake {
+        after_press_frame: Some(signal),
+        ..Fake::default()
+    };
+    tokio::time::timeout(
+        Duration::from_secs(4),
+        session(&opts, &mut window, &b"yes\nyes\n"[..]),
+    )
+    .await
+    .expect("capture waited for the rest of the stream")
+    .unwrap();
+    assert_eq!((window.inputs, window.observations), (2, 4));
+}
+
+#[tokio::test]
+async fn later_names_cannot_be_first_invented_or_missing_at_dispatch() {
+    const PLAN: &str = "{\"press\":[1,2,1]}\n{\"press\":[2,2,2]}";
+    for (goal, reply, inputs) in [
+        ("Next followed by \"Finish\"", r#"{"press":[1,1,2]}"#, 0),
+        ("Next followed by Finish", PLAN, 0),
+        ("Next followed by \"Finish“", PLAN, 0),
+        ("Next followed by \"Absent\"", PLAN, 1),
+    ] {
+        let (port, requests) = host(vec![reply]).await;
+        let opts = Options {
+            port: Some(port),
+            goal: goal.into(),
+            stream: true,
+            max_steps: 2,
+            ..options()
+        };
+        let mut window = Fake::default();
+        assert!(session(&opts, &mut window, &b"yes\nyes\n"[..])
+            .await
+            .is_err());
+        assert_eq!(window.inputs, inputs);
+        let calls = requests.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        let payload: Value =
+            serde_json::from_str(calls[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(payload["buttons"], json!({"1":"Next"}));
+        if inputs == 1 {
+            assert_eq!(payload["later_buttons"], json!({"2":"Absent"}));
+        }
+    }
+}
+
+#[test]
+fn early_capture_requires_a_verified_transition() {
+    let snapshot = |names: &[&str]| Controls {
+        complete: true,
+        buttons: names.iter().map(|s| (s.to_string(), 4, 8)).collect(),
+        expected_visible: false,
+    };
+    let before = snapshot(&["Next"]);
+    let after = snapshot(&["Finish"]);
+    assert!(after.next_ready(&before, "Next", "Finish"));
+    let both = snapshot(&["Next", "Finish"]);
+    assert!(!both.next_ready(&both, "Next", "Finish"));
+    assert!(after.next_ready(&both, "Next", "Finish"));
+    assert!(!snapshot(&["Finish", "Finish"]).next_ready(&before, "Next", "Finish"));
+    assert!(!before.next_ready(&before, "Next", "Next"));
+    assert!(!Controls {
+        complete: false,
+        ..after
+    }
+    .next_ready(&before, "Next", "Finish"));
+}

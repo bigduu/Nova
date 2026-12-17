@@ -11,6 +11,17 @@ pub(super) struct Controls {
 }
 
 impl Controls {
+    /// A transition can shorten the settling delay, but only a fresh
+    /// frame and fresh resolution after approval can authorize input.
+    pub fn next_ready(&self, before: &Self, pressed: &str, next: &str) -> bool {
+        self.complete
+            && before.complete
+            && pressed != next
+            && matches!(self.resolve(next), Ok(Some(_)))
+            && (matches!(before.resolve(next), Ok(None))
+                || matches!(self.resolve(pressed), Ok(None)))
+    }
+
     /// Only offer names that can be mapped back to one actionable control.
     /// Text planning sees just labels. Vision sees just centers plus the frame.
     pub fn candidates(&self) -> Vec<(&str, u32, u32)> {

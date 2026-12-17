@@ -55,8 +55,11 @@ trusted servers. MCP tools can change data. Press Return to decline.
 Agent stops on MCP image results. Check the tool before retrying, since
 the approved action may already have run.
 
-The agent refreshes the catalog between calls. A local activation requires a
-fresh semantic read and another read of the same window before completion.
+The agent refreshes the catalog between calls. When proposing a native
+`ax_activate`, it prepares a verification read with the same window selector,
+filters and limits as the previous `ax_read`. After a successful activation
+it asks for separate approval of that read without another planning request.
+It withholds stale snapshots and results from a different application or process.
 The default limit is six calls. A timeout can leave an action in flight.
 Check the target before retrying. Calendar and weather data depend on an
 authorized tool or accessible desktop content. Use the matching Bamboo source
@@ -161,6 +164,14 @@ nova live --window Demo --local-only --expect "Demo Complete" --jiandu /path/to/
 - `--jiandu` and `--routines-dir` require `--expect`. Only an actual run with one to four distinct named button presses and native proof of the exact status can be learned. Nova prefers explicit button commands, then matches the OS, executable path, window selector, goal and status. It checks each button again and asks for `yes` before each press. A stale routine stops. Omit the routine flags to plan again.
 - `--similar-routines` also stores a MiniLM vector for a short goal. Use it when learning and searching. A similar goal in the same app, window selector and status can suggest a sequence. Check the entire proposal and type `reuse` before the individual confirmations. Similarity can miss negation. MiniLM uses the configured shared session or the local pack as described below.
 - The directory `nova-routines-v1` contains readable button labels, hashed identifiers and optional vectors. Treat them as private. Nova keeps screenshots, typed values and raw goals out of this store. An unavailable store disables reuse. Ordinary planning may then contact Bamboo unless you pass `--local-only`. A replay that lacks native proof stops without uploading a screenshot.
+
+For a button on the next page, quote its exact name in your goal, for example
+`nova live --window Demo --stream 'Please press "Start Demo", then "Finish Demo" on the next page.'`
+The first button must already be visible. Nova can prepare the next name while
+you review the current press. After dispatch, it checks the new page locally
+while planning continues. A complete control snapshot showing a transition can
+shorten the wait. Each press still requires a unique enabled target, a fresh
+window check and its own approval. Missing or ambiguous targets stop the sequence.
 
 ### Find one target offline
 

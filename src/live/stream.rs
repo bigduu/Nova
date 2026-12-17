@@ -1,6 +1,6 @@
 //! Only native button IDs may be pipelined. Never queue pixel positions,
 //! arbitrary input, or an upload decision from an unfinished response.
-use super::{Bamboo, Options, Plan};
+use super::{plan::valid_label, Bamboo, Controls, Options, Plan};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::json;
@@ -12,7 +12,8 @@ Only for unambiguous, explicitly requested unconditional button presses, return 
 {"press":[1,2,3]}
 {"press":[2,2,1]}
 Steps start at 1. Total is fixed, at most max_buttons. Use each listed ID at most once. No markdown or commentary.
-For layout, missing controls, typing or scrolling return ONLY {"action":"vision"}.
+Step 1 MUST use buttons. For later steps only, later_buttons lists exact user-quoted names that may appear AFTER a previous press. Use one only if the user explicitly asks to press that exact button next. Never infer or invent a control.
+For layout, other missing controls, typing or scrolling return ONLY {"action":"vision"}.
 For unsafe, negated, conditional, unrelated or unclear goals return ONLY {"action":"stop"}. Never send, buy, delete, enter secrets or change permissions."#;
 
 #[derive(Deserialize)]
@@ -20,6 +21,37 @@ For unsafe, negated, conditional, unrelated or unclear goals return ONLY {"actio
 enum Line {
     Press { press: [usize; 3] },
     Other(super::bamboo::OtherDecision),
+}
+
+// Only user-quoted names can extend the model's ID table. In particular,
+// an ambiguous control excluded from the first table cannot re-enter here.
+fn later_buttons(goal: &str, native: &Controls) -> Vec<String> {
+    let mut later = Vec::new();
+    let mut open = None;
+    for (pos, ch) in goal.char_indices() {
+        if !matches!(ch, '"' | '“' | '”') {
+            continue;
+        }
+        match open.take() {
+            None if ch != '”' => {
+                open = Some((pos + ch.len_utf8(), if ch == '“' { '”' } else { '"' }))
+            }
+            Some((start, end)) if end == ch => {
+                let name = &goal[start..pos];
+                if valid_label(name)
+                    && !native.buttons.iter().any(|(s, _, _)| s == name)
+                    && !later.iter().any(|s| s == name)
+                {
+                    later.push(name.to_owned());
+                }
+            }
+            _ => return Vec::new(),
+        }
+    }
+    if open.is_some() || later.len() > 3 {
+        return Vec::new();
+    }
+    later
 }
 
 pub(super) struct Feed {
@@ -34,6 +66,7 @@ impl Feed {
         mut lines: mpsc::Receiver<String>,
         buttons: mpsc::Sender<(String, bool)>,
         labels: &[String],
+        visible: usize,
         limit: usize,
     ) -> Result<()> {
         let mut ids = Vec::new();
@@ -56,6 +89,7 @@ impl Feed {
                             && step == ids.len() + 1
                             && step <= total
                             && (1..=labels.len()).contains(&id)
+                            && (step > 1 || id <= visible)
                             && !ids.contains(&id),
                         "invalid, repeated or out-of-order streamed step"
                     );
@@ -85,15 +119,23 @@ impl Plan {
         model: &Bamboo,
         options: &Options,
         labels: &[&str],
+        native: &Controls,
     ) -> Result<Option<Self>> {
-        let limit = usize::from(options.max_steps.min(4)).min(labels.len());
+        let visible = labels.len();
+        let later = later_buttons(&options.goal, native);
+        let limit = usize::from(options.max_steps.min(4)).min(visible + later.len());
         let buttons: serde_json::Map<String, _> = labels
             .iter()
             .enumerate()
             .map(|(i, name)| ((i + 1).to_string(), json!(name)))
             .collect();
-        let content = json!({"goal":options.goal,"buttons":buttons,"max_buttons":limit});
-        let labels: Vec<_> = labels.iter().map(|s| s.to_string()).collect();
+        let future: serde_json::Map<String, _> = later
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ((visible + i + 1).to_string(), json!(name)))
+            .collect();
+        let content = json!({"goal":options.goal,"buttons":buttons,"later_buttons":future,"max_buttons":limit});
+        let labels: Vec<_> = labels.iter().map(|s| s.to_string()).chain(later).collect();
         let (tx, lines) = mpsc::channel(5);
         let (send, buttons) = mpsc::channel(4);
         let model = model.clone();
@@ -102,7 +144,7 @@ impl Plan {
             tokio::try_join!(
                 biased;
                 model.stream_lines(PROMPT, json!(content.to_string()), tx),
-                Feed::parse(lines, send, &labels, limit),
+                Feed::parse(lines, send, &labels, visible, limit),
             )?;
             eprintln!(
                 "Bamboo plan complete in {} ms.",
