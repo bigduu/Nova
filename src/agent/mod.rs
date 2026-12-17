@@ -19,7 +19,7 @@ pub struct Options {
     /// Loopback Bamboo HTTP port.
     #[arg(long,value_parser=clap::value_parser!(u16).range(1..))]
     port: Option<u16>,
-    /// Exact model or account/model. Defaults to Bamboo's DS V4.1 Flash.
+    /// Exact model or account/model. Defaults to Bamboo's selected chat model.
     #[arg(long)]
     model: Option<String>,
     /// List tools without invoking a model or executing a tool.

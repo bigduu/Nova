@@ -36,7 +36,7 @@ pub struct Options {
     /// Bamboo HTTP port on 127.0.0.1 (default 9562).
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
     port: Option<u16>,
-    /// Pin an exact model or account/model. Default accepts Bamboo's selected DS V4.1 Flash.
+    /// Pin an exact model or account/model. Defaults to Bamboo's selected chat model.
     #[arg(long)]
     model: Option<String>,
     /// Allow native input after individual terminal confirmations.

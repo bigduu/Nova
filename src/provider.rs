@@ -1,6 +1,8 @@
 //! HTTP planning with a pinned provider and optional, loopback-only Bamboo tools.
 //! Provider credentials are attached only to the selected completion endpoint.
+mod bamboo;
 mod stream;
+pub(crate) use bamboo::Setup;
 
 use crate::config::{self, Backend};
 use anyhow::{bail, ensure, Context, Result};
@@ -22,7 +24,9 @@ pub(crate) struct ModelClient {
 
 #[derive(Clone)]
 enum Provider {
-    Bamboo,
+    Bamboo {
+        vision: Option<String>,
+    },
     Compatible {
         base_url: String,
         api_key_env: Option<String>,
@@ -228,49 +232,41 @@ impl ModelClient {
 
     pub(crate) fn name(&self) -> &'static str {
         match self.provider {
-            Provider::Bamboo => "Bamboo",
+            Provider::Bamboo { .. } => "Bamboo",
             Provider::Compatible { .. } => "OpenAI-compatible provider",
         }
     }
 
     pub(crate) fn supports_vision(&self) -> bool {
-        match self.provider {
-            Provider::Bamboo => true,
-            Provider::Compatible { vision, .. } => vision,
+        match &self.provider {
+            Provider::Bamboo { vision } => vision.is_some(),
+            Provider::Compatible { vision, .. } => *vision,
         }
     }
 
-    fn disable_reasoning(&self) -> bool {
-        matches!(self.provider, Provider::Bamboo) && deepseek_flash(&self.model)
+    pub(crate) fn require_vision(&self) -> Result<()> {
+        match self.provider {
+            Provider::Bamboo { vision: None } => {
+                Err(anyhow::anyhow!("No admitted Bamboo Vision model")).context(Setup::Vision)
+            }
+            Provider::Compatible { vision: false, .. } => {
+                bail!("image sharing disabled for this provider")
+            }
+            _ => Ok(()),
+        }
     }
 
-    async fn discover(port: u16, expected: Option<&str>) -> Result<Self> {
-        let host = Host::new(port)?;
-        let url = format!("{}/openai/v1", host.url);
-        let catalog = response(host.client.get(format!("{url}/models")), 4 * 1024 * 1024).await?;
-        let model = catalog["bamboo_vision_model"].as_str().context(
-            "No admitted Bamboo Vision model. Configure DeepSeek V4.1 Flash in Bamboo and use a host with Vision discovery."
-        )?;
-        let Some((account, name)) = model.split_once('/') else {
-            bail!("invalid Vision identity")
-        };
-        ensure!(
-            !account.is_empty()
-                && !name.is_empty()
-                && !model.chars().any(char::is_control)
-                && expected.map_or_else(|| deepseek_flash(name), |id| id == model || id == name)
-                && catalog["data"].as_array().is_some_and(|entries| entries
-                    .iter()
-                    .any(|m| m["id"] == model && m["owned_by"] == account)),
-            "Bamboo Vision does not match the requested model or is unavailable"
-        );
-        eprintln!("Bamboo model {model:?} selected.");
-        Ok(Self {
-            client: host.client,
-            endpoint: completions_url(&url)?,
-            provider: Provider::Bamboo,
-            model: model.into(),
-        })
+    fn model_id(&self, image: bool) -> &str {
+        if image {
+            if let Provider::Bamboo { vision: Some(id) } = &self.provider {
+                return id;
+            }
+        }
+        &self.model
+    }
+
+    fn disable_reasoning(&self, image: bool) -> bool {
+        matches!(self.provider, Provider::Bamboo { .. }) && deepseek_flash(self.model_id(image))
     }
 
     fn chat_request(
@@ -280,25 +276,24 @@ impl ModelClient {
         vision: bool,
         stream: bool,
     ) -> Result<RequestBuilder> {
-        ensure!(
-            !vision || self.supports_vision(),
-            "image sharing disabled for this provider"
-        );
+        if vision {
+            self.require_vision()?;
+        }
         ensure!(
             content.is_string() || vision,
             "text-only requests cannot contain image parts"
         );
         let mut body = json!({
-            "model":self.model, "stream":stream,
+            "model":self.model_id(vision), "stream":stream,
             "messages":[
                 {"role":"system","content":instructions},
                 {"role":"user","content":content}
             ]
         });
-        if vision && matches!(self.provider, Provider::Bamboo) {
+        if vision && matches!(self.provider, Provider::Bamboo { .. }) {
             body["bamboo_require_vision"] = json!(true);
         }
-        if self.disable_reasoning() {
+        if self.disable_reasoning(vision) {
             body["reasoning_effort"] = json!("none");
         }
         let mut request = self.client.post(self.endpoint.clone());
@@ -331,14 +326,14 @@ impl ModelClient {
             "{} model round trip {} ms (requested reasoning_effort={}).",
             self.name(),
             started.elapsed().as_millis(),
-            if self.disable_reasoning() {
+            if self.disable_reasoning(vision) {
                 "none"
             } else {
                 "default"
             }
         );
         let raw = result
-            .buffered(self.response_model())?
+            .buffered(self.response_model(vision))?
             .content
             .context("missing decision")?;
         serde_json::from_str(&raw).map_err(|_| anyhow::anyhow!("invalid model decision"))

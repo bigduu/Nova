@@ -28,6 +28,7 @@ harness = false
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSResponder"] }
 
 [dependencies]
+nsh-core = { version = "=0.8.1", default-features = false }
 tempfile = "3.27"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
 # MCP protocol

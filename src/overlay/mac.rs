@@ -1,5 +1,7 @@
 //! Native Nova panel. AppKit owns the field editor (including IME composition).
 //! This view can share the menu app's main loop or run standalone.
+mod menu;
+
 use super::{controls::*, Ui};
 use anyhow::{Context, Result};
 use objc2::{
@@ -20,9 +22,9 @@ use objc2_foundation::{
 use std::cell::{Cell, RefCell};
 
 const ORB: f64 = 56.0;
-const WIDTH: f64 = 440.;
-const BAR: f64 = 58.;
-const GAP: f64 = 8.;
+const WIDTH: f64 = super::layout::WIDTH as f64;
+const BAR: f64 = super::layout::BAR as f64;
+const GAP: f64 = super::layout::GAP as f64;
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
@@ -183,7 +185,8 @@ fn draw_background(bounds: NSRect) {
         path.stroke();
     };
     pane(rect(0., 0., WIDTH, BAR), BAR / 2.);
-    draw_orb(10., 10., 38.);
+    let [x, y, side, _] = super::layout::layout(0, false).logo.map(f64::from);
+    draw_orb(x, BAR - y - side, side);
     if bounds.size.height > BAR {
         pane(
             rect(0., BAR + GAP, WIDTH, bounds.size.height - BAR - GAP),
@@ -268,7 +271,8 @@ impl Panel {
             "点击收起或展开，拖动移动，⌘W 关闭",
         ))));
         let input = NSTextField::textFieldWithString(&NSString::from_str(""), mtm);
-        input.setFrame(rect(59., 16., WIDTH - 79., 24.));
+        let [x, y, w, h] = super::layout::layout(0, false).input.map(f64::from);
+        input.setFrame(rect(x, BAR - y - h, w, h));
         input.setFont(Some(&NSFont::systemFontOfSize(17.)));
         input.setUsesSingleLineMode(true);
         input.setBezeled(false);
@@ -333,6 +337,17 @@ impl Panel {
         self.window.invalidateShadow();
     }
 
+    fn hide(&self) {
+        // Never let pending approvals or queued input survive a deliberate hide.
+        self.controls.borrow_mut().stop();
+        self.surface.ivars().action.take();
+        self.window.ivars().take();
+        if !self.input.isHidden() {
+            self.toggle();
+        }
+        self.window.orderOut(None);
+    }
+
     fn toggle(&self) {
         if self.input.isHidden() {
             self.controls.borrow_mut().capture_target(true);
@@ -358,18 +373,9 @@ impl Panel {
         let controls = self.controls.borrow();
         let v = &controls.view;
         let lines = caption_lines(v);
-        let text_height = if lines == 0 {
-            0.
-        } else {
-            lines as f64 * 22. + 4.
-        };
-        let footer = if v.approval.is_some() { 38. } else { 12. };
-        let extra = if v.approval.is_some() || lines > 0 {
-            GAP + footer + text_height + if lines > 0 { 14. } else { 0. }
-        } else {
-            0.
-        };
-        self.resize(WIDTH, BAR + extra);
+        let layout = super::layout::layout(lines, v.approval.is_some());
+        let height = BAR + f64::from(layout.caption);
+        self.resize(WIDTH, height);
         self.status.setHidden(v.approval.is_none());
         self.status.setStringValue(&NSString::from_str(tr(
             "⌘↩ Approve once     Esc Stop",
@@ -377,8 +383,8 @@ impl Panel {
         )));
         self.scroll.setHidden(lines == 0);
         if lines > 0 {
-            self.scroll
-                .setFrame(rect(12., BAR + GAP + footer, WIDTH - 24., text_height));
+            let [x, y, w, h] = layout.reply.map(f64::from);
+            self.scroll.setFrame(rect(x, height - y - h, w, h));
             self.message.setString(&NSString::from_str(&v.message));
             let cursor = if v.approval.is_some() {
                 0
@@ -450,10 +456,11 @@ pub(super) fn run(ui: Ui) -> Result<()> {
     app.finishLaunching();
     let cursor = CursorOverlay::new(mtm);
     let panel = Panel::new(ui, mtm)?;
+    let mut menu = menu::Menu::new(mtm);
     while objc2::rc::autoreleasepool(|_| {
         pump_application(&app);
         cursor.tick();
-        panel.tick()
+        menu.tick(&panel)
     }) {}
     cursor.stop();
     Ok(())

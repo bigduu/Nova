@@ -131,7 +131,7 @@ impl ModelClient {
     }
 
     async fn request(&self, task: &Value, jpeg: &[u8]) -> Result<Action> {
-        ensure!(self.supports_vision(), "provider image sharing is disabled");
+        self.require_vision()?;
         eprintln!(
             "Sending the task and window image to {} ({} bytes, crop={})",
             self.name(),

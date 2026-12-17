@@ -3,6 +3,7 @@
 mod controls;
 #[cfg(windows)]
 mod cursor;
+mod layout;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(windows)]
@@ -29,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 fn zh() -> bool {
     static ZH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ZH.get_or_init(|| {
-        if let Some(lang) = config::overlay().ok().and_then(|c| c.desktop.language) {
+        if let Some(lang) = config::load().ok().and_then(|c| c.desktop.language) {
             return matches!(lang, Language::Zh);
         }
         #[cfg(target_os = "macos")]
@@ -197,7 +198,7 @@ impl Ui {
                             Ok(answer) => View::idle(answer),
                             Err(e) => {
                                 tracing::warn!("Nova Live: {e}");
-                                View::idle(failure_message(target,goal))
+                                View::idle(failure_message(target,goal,&e))
                             }
                         }
                     };
@@ -208,7 +209,24 @@ impl Ui {
     }
 }
 
-fn failure_message(target: Option<Foreground>, goal: &str) -> &'static str {
+fn failure_message(target: Option<Foreground>, goal: &str, error: &anyhow::Error) -> &'static str {
+    use crate::provider::Setup;
+    if let Some(setup) = error.downcast_ref::<Setup>() {
+        return match setup {
+            Setup::Connection => tr(
+                "Can't reach Bamboo. Start Bamboo or set up a different backend.",
+                "未能连接 Bamboo。请启动 Bamboo 或为 Nova 指定其他后端。",
+            ),
+            Setup::Chat => tr(
+                "Select a default chat model in Bamboo.",
+                "请在 Bamboo 里选择可用的默认聊天模型。",
+            ),
+            Setup::Vision => tr(
+                "This step needs a Vision model. Select one in Bamboo.",
+                "这一步需要看图，请在 Bamboo 里选择可用的视觉模型。",
+            ),
+        };
+    }
     if goal.len() > 8192 {
         tr("Please shorten your request.", "请把要求写短一些。")
     } else if target.is_none() && live::direct_request(goal) {
@@ -264,7 +282,7 @@ impl Turn {
     }
     async fn run(&mut self, target: Option<Foreground>, goal: &str) -> Result<String> {
         ensure!(!goal.is_empty() && goal.len() <= 8192, "invalid task");
-        let backend = config::overlay()?.backend;
+        let backend = config::load()?.backend;
         let update = |text| self.progress(text);
         let local = matches!(backend, Backend::Local {});
         if let Backend::Acp { command, args } = backend {
@@ -317,7 +335,7 @@ pub fn run(runtime: &Runtime) -> Result<()> {
 
 #[cfg(target_os = "macos")]
 pub fn run_resident(runtime: &Runtime) -> Result<()> {
-    let mut open = config::overlay().is_ok_and(|c| c.desktop.floating_ball);
+    let mut open = config::load().is_ok_and(|c| c.desktop.floating_ball);
     let mut panel = None;
     nova::platform::mac::status_menu::run(runtime, |mtm, toggle| {
         if toggle {

@@ -5,9 +5,10 @@ use serde::Deserialize;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
+    #[serde(default)]
     pub backend: Backend,
     #[serde(default)]
     pub semantic: Semantic,
@@ -33,6 +34,12 @@ pub(crate) enum Backend {
         args: Vec<String>,
     },
     Local {},
+}
+
+impl Default for Backend {
+    fn default() -> Self {
+        Self::Bamboo {}
+    }
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -154,18 +161,8 @@ fn settings() -> Result<&'static Settings> {
     result.as_ref().map_err(|e| anyhow::anyhow!("{e}"))
 }
 
-fn configured(default: Backend) -> Result<Config> {
-    Ok(settings()?.config.clone().unwrap_or(Config {
-        backend: default,
-        semantic: Semantic::default(),
-        desktop: Desktop::default(),
-    }))
-}
 pub(crate) fn load() -> Result<Config> {
-    configured(Backend::Bamboo {})
-}
-pub(crate) fn overlay() -> Result<Config> {
-    configured(Backend::Local {})
+    Ok(settings()?.config.clone().unwrap_or_default())
 }
 
 pub(crate) fn secret(env: Option<&str>, base_url: &str) -> Result<Option<String>> {
@@ -252,8 +249,15 @@ mod tests {
         assert!(parse(&format!("{data}api_key_env='NOVA_API_KEY'")).is_ok());
     }
     #[test]
-    fn new_ui_is_local_and_legacy_cli_stays_compatible() {
-        assert!(matches!(overlay().unwrap().backend, Backend::Local {}));
+    fn panel_and_cli_discover_bamboo_unless_explicitly_overridden() {
+        assert!(matches!(
+            parse("[desktop]\nfloating_ball=true").unwrap().backend,
+            Backend::Bamboo {}
+        ));
+        assert!(matches!(
+            parse("[backend]\ntype='local'").unwrap().backend,
+            Backend::Local {}
+        ));
         assert!(matches!(load().unwrap().backend, Backend::Bamboo {}));
         assert!(parse("[backend]\ntype='local'\nbase_url='oops'").is_err());
     }

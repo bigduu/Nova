@@ -46,10 +46,20 @@ Approve each action with ⌘Enter on macOS or Ctrl+Enter on Windows. Nova rechec
 window, frame and named control before dispatch. Editing stops the turn. Stopping
 leaves earlier actions in effect.
 
-With no config, the panel matches buttons locally. Existing `nova live` and
-`nova agent` commands still default to Bamboo. To enable answers, create
-`~/.nova/config.toml` or set `NOVA_CONFIG` to an absolute path and restart.
-Replace the example URL and model ID with those of your OpenAI-compatible service.
+On macOS the standalone **✦ Nova Live** status menu hides, restores or quits the
+panel. Hiding stops the current task. Nova.app uses its existing menu. NSH Core
+lays out the shared panel while native fields handle text editing and IME input.
+
+The panel, `nova live` and `nova agent` discover Bamboo at `127.0.0.1:9562` when
+inference is needed. Nova checks the default chat account and model against the
+catalog on each request. Without a saved selection it can use the account's only
+available model. With multiple candidates or a stale selection, set the chat
+default in Bamboo. Only a separately admitted Vision route may receive images.
+Older servers without the defaults endpoint retain their pinned Vision route.
+Exact local button actions work offline.
+
+To override discovery, create `~/.nova/config.toml` or set `NOVA_CONFIG` to an absolute
+path and restart. Replace the URL and model ID with your OpenAI-compatible service.
 
 ```toml
 [backend]
@@ -85,8 +95,8 @@ nova agent --mcp-server calendar --execute "List tomorrow's meetings"
 ```
 
 Replace `calendar` with the server ID shown by the listing. The filter excludes
-all other tools, including local controls. Select an admitted DeepSeek V4.1 Flash model in Bamboo Vision, or use
-`--model` to require another exact catalog ID. Planning sends the task, local time, platform and
+all other tools, including local controls. Select the default chat model in Bamboo. Use
+`--model` to require an exact catalog ID. Planning sends the task, local time, platform and
 tool definitions to the model. The default preview stops at the first proposal.
 With `--execute`, review each tool and its arguments before typing `yes`.
 This authorizes both execution and returning the result to the model. Window
@@ -309,11 +319,11 @@ status text. When that text is already present, Nova skips input. Without
 a status check, local and text plans only confirm dispatch of the requested
 presses. Move the pointer or press Ctrl-C to stop.
 
-With Bamboo, both text and visual planning use the same account and model selected
-through Bamboo Vision discovery. Configure an OpenAI-compatible account for Magpie (for example
+With Bamboo, text planning uses the default chat model. Visual planning uses the
+model selected through Bamboo Vision discovery. Configure an OpenAI-compatible account for Magpie (for example
 `http://127.0.0.1:3425/v1`), admit the exact gateway ID such as
 `remote-magpie/auto/dashscope.deepseek-v4.1-flash-1214`, and select it
-for Vision. Use `--model` to pin another ID or `account/model`, and
+for Vision. Use `--model` to pin the exact ID or `account/model`, and
 `--port` to change the Bamboo port (9562). DeepSeek Flash requests use
 `reasoning_effort=none`. Actual reasoning depends on the gateway.
 

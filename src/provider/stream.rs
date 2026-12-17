@@ -39,9 +39,9 @@ enum Sink<'a> {
 }
 
 impl ModelClient {
-    pub(super) fn response_model(&self) -> ResponseModel<'_> {
+    pub(super) fn response_model(&self, vision: bool) -> ResponseModel<'_> {
         ResponseModel {
-            expected: &self.model,
+            expected: self.model_id(vision),
             allow_dated: matches!(self.provider, Provider::Compatible { .. }),
         }
     }
@@ -92,7 +92,7 @@ impl ModelClient {
             .and_then(|s| s.split(';').next())
             .unwrap_or_default()
             .trim();
-        let mut decoder = Decoder::new(self.response_model(), sink);
+        let mut decoder = Decoder::new(self.response_model(false), sink);
         if kind.eq_ignore_ascii_case("text/event-stream") {
             while let Some(chunk) = response
                 .chunk()
@@ -447,7 +447,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let client = ModelClient {
             client: super::super::client().unwrap(),
-            provider: Provider::Bamboo,
+            provider: Provider::Bamboo { vision: None },
             endpoint: super::super::completions_url(&format!("http://127.0.0.1:{port}/openai/v1"))
                 .unwrap(),
             model: MODEL.into(),

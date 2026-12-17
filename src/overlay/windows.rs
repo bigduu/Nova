@@ -21,8 +21,7 @@ use windows::{
 };
 
 const BASE: COLORREF = COLORREF(0x00242320);
-const BAR: i32 = 58;
-const WIDTH: i32 = 440;
+use super::layout::{layout, BAR, GAP, WIDTH};
 const GOAL: usize = 11;
 
 // Win32 can call our window procedure synchronously from a setter. Queue only
@@ -49,13 +48,15 @@ unsafe fn draw_orb(hwnd: HWND) {
         let old = SelectObject(dc, circle);
         let pen = SelectObject(dc, GetStockObject(NULL_PEN));
         let folded = FOLDED.get();
-        let size = if folded {
-            area.right
+        let [x, y, w, _] = layout(0, false).logo;
+        let scale = |n| n * area.right / WIDTH;
+        let size = if folded { area.right } else { scale(w) };
+        let left = if folded { 0 } else { scale(x) };
+        let top = if folded {
+            0
         } else {
-            38 * area.right / WIDTH
+            area.bottom - scale(BAR - y)
         };
-        let left = if folded { 0 } else { 10 * area.right / WIDTH };
-        let top = area.bottom - left - size;
         let _ = Ellipse(dc, left, top, left + size, top + size);
         SelectObject(dc, star);
         let points = [
@@ -257,7 +258,7 @@ impl Panel {
             let pill = CreateRoundRectRgn(0, h - bar, w + 1, h + 1, bar, bar);
             if caption > 0 {
                 let bubble =
-                    CreateRoundRectRgn(0, 0, w + 1, scale(caption - 8), scale(30), scale(30));
+                    CreateRoundRectRgn(0, 0, w + 1, scale(caption - GAP), scale(30), scale(30));
                 CombineRgn(pill, pill, bubble, RGN_OR);
                 let _ = DeleteObject(bubble);
             }
@@ -330,7 +331,7 @@ pub(super) fn run(ui: Ui) -> Result<()> {
             w!("EDIT"),
             "",
             WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-            [59, 18, 360, 23],
+            layout(0, false).input,
         )?;
         let hint = HSTRING::from(tr(
             "Ask a question or give Nova a task…",
@@ -348,7 +349,7 @@ pub(super) fn run(ui: Ui) -> Result<()> {
             w!("EDIT"),
             "",
             WS_VSCROLL | WINDOW_STYLE((ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32),
-            [18, 12, 404, 25],
+            layout(1, false).reply,
         )?;
         let mut controls = Controls::new(ui);
         panel.resize(true, 0)?;
@@ -424,12 +425,13 @@ pub(super) fn run(ui: Ui) -> Result<()> {
                     ));
                 }
                 let lines = caption_lines(v) as i32 + i32::from(v.approval.is_some());
-                let caption = if lines == 0 { 0 } else { lines * 24 + 34 };
+                let layout = layout(lines as usize, false);
+                let caption = layout.caption;
                 let opening = FOLDED.get() && !folded;
                 if previous != Some((folded, caption)) {
                     panel.resize(folded, caption)?;
-                    panel.place(input, !folded, [59, caption + 18, 360, 23])?;
-                    panel.place(message, !folded && lines != 0, [18, 12, 404, lines * 24])?;
+                    panel.place(input, !folded, layout.input)?;
+                    panel.place(message, !folded && lines != 0, layout.reply)?;
                     previous = Some((folded, caption));
                 }
                 if opening {
