@@ -87,6 +87,10 @@ impl Controls {
         true
     }
 
+    pub fn settings(&self) {
+        crate::manager::open(&self.ui.handle);
+    }
+
     pub fn stop(&mut self) {
         if self.view.running && !self.stopping {
             self.stopping = true;

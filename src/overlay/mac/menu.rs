@@ -9,6 +9,7 @@ use std::cell::Cell;
 #[derive(Clone, Copy)]
 enum Action {
     Toggle,
+    Settings,
     Quit,
 }
 
@@ -26,6 +27,11 @@ define_class!(
         #[unsafe(method(toggleLive:))]
         fn toggle(&self, _sender: &NSMenuItem) {
             self.ivars().set(Some(Action::Toggle));
+        }
+
+        #[unsafe(method(modelSettings:))]
+        fn settings(&self, _sender: &NSMenuItem) {
+            self.ivars().set(Some(Action::Settings));
         }
 
         #[unsafe(method(quitLive:))]
@@ -65,6 +71,10 @@ impl Menu {
             row
         };
         let toggle = row(tr("Hide Nova Live", "隐藏 Nova Live"), sel!(toggleLive:));
+        row(
+            tr("Models & Connections…", "模型与连接…"),
+            sel!(modelSettings:),
+        );
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         row(tr("Quit Nova Live", "退出 Nova Live"), sel!(quitLive:));
         item.setMenu(Some(&menu));
@@ -79,6 +89,7 @@ impl Menu {
     pub(super) fn tick(&mut self, panel: &Panel) -> bool {
         match self.target.ivars().take() {
             Some(Action::Quit) => return false,
+            Some(Action::Settings) => panel.settings(),
             Some(Action::Toggle) => {
                 self.visible = !self.visible;
                 let title = if self.visible {

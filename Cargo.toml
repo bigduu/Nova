@@ -31,6 +31,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppl
 local-speech = ["dep:whisper-rs"]
 
 [dependencies]
+fs2 = "0.4.3"
+toml_edit = "0.22.27"
 nsh-core = { version = "=0.8.1", default-features = false }
 tempfile = "3.27"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }

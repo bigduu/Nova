@@ -29,7 +29,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-fn zh() -> bool {
+pub(crate) fn zh() -> bool {
     static ZH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ZH.get_or_init(|| {
         if let Some(lang) = config::load().ok().and_then(|c| c.desktop.language) {
@@ -347,7 +347,10 @@ pub fn run(runtime: &Runtime) -> Result<()> {
 pub fn run_resident(runtime: &Runtime) -> Result<()> {
     let mut open = config::load().is_ok_and(|c| c.desktop.floating_ball);
     let mut panel = None;
-    nova::platform::mac::status_menu::run(runtime, |mtm, toggle| {
+    nova::platform::mac::status_menu::run(runtime, |mtm, toggle, settings| {
+        if settings {
+            crate::manager::open(runtime.handle());
+        }
         if toggle {
             open = !open;
         }

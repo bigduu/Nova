@@ -26,6 +26,26 @@
 真实的 MCP 调用）。它在 Linux 上录制，因此不代表 macOS/Windows 原生桌面操作，不包含模型
 推理，也不是发布版二进制。复现说明里解释了 `--npx` 适配器和隔离浏览器的用法。
 
+## 模型中心
+
+在 Nova 状态栏选择**模型与连接**，或在悬浮框按 Mac 的 ⌘ + 逗号、Windows 的 Ctrl + 逗号。
+也可运行 `nova settings`。页面由 Nova 在本机提供，使用或下载过程中请保持 Nova 运行。
+`nova settings --no-open` 会输出带有会话凭据的本机地址，请勿分享。
+
+- 选择 **Bamboo** 可以跟随默认对话模型，也可以单独为 Nova 指定模型。指定的模型不可用时会停止请求。
+  视觉模型仍由 Bamboo 独立管理。
+- 选择 **OpenAI 兼容接口** 后可以填写地址和模型 ID，也可以获取模型列表。页面提供 Ollama、
+  LM Studio 等本机地址。远程地址须使用 HTTPS。新密钥存入系统凭据库。发送图像需要另行开启，
+  测试连接只会发送一条简短的文本请求。
+- **本地模型**支持下载、取消、断点续传和 SHA-256 校验。已安装表示文件和大小符合预期，
+  点击校验会检查全部文件的哈希值。默认目录为 `~/.nova/models`，也可以在启动前将
+  `NOVA_MODELS_DIR` 设为现有目录的绝对路径。已链接的外置磁盘离线时会停止下载。
+
+下载不会改变对话连接。Whisper 在支持的版本中用于离线语音识别。Dexter、VLX 和 Qwen
+用于 Apple 芯片 Mac 的本地视觉预览，首次使用需运行 `inference/setup-macos.sh` 安装可选环境。
+命令行也支持 `nova models list`、`nova models pull dexter`、`nova models verify dexter`
+和 `nova models infer dexter --image screenshot.png "找到搜索按钮"`。
+
 ## 桌面浮窗（开发预览）
 
 运行 `nova overlay`，或在 macOS 的 Nova.app 菜单中选择 **Show / Hide Nova Live**。
@@ -64,7 +84,8 @@ Nova 在确认后再次核对窗口、画面和控件。停止不会撤销已发
 的视觉模型可以接收截图。旧版不提供默认设置接口时，沿用已授权的视觉模型。
 不需要推理的精确按钮点击可离线使用。
 
-要指定其他后端，请在 `~/.nova/config.toml` 或 `NOVA_CONFIG` 指定的绝对路径配置后重启。
+保存在 `~/.nova/config.toml` 的连接设置会在下次请求时生效。
+修改 `NOVA_CONFIG` 指向的绝对路径、环境变量密钥或 ACP 命令后请重启。
 以下示例直连兼容 OpenAI 的服务，请替换地址和模型 ID。
 
 ```toml

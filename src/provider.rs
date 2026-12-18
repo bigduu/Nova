@@ -1,5 +1,5 @@
 //! HTTP planning with a pinned provider and optional, loopback-only Bamboo tools.
-//! Provider credentials are attached only to the selected completion endpoint.
+//! Credentials are sent only to the configured completion endpoint or a user-requested catalog on the same base URL.
 mod bamboo;
 mod stream;
 pub(crate) use bamboo::Setup;
@@ -95,7 +95,7 @@ fn client() -> Result<Client> {
         .build()?)
 }
 
-fn completions_url(base: &str) -> Result<Url> {
+pub(crate) fn completions_url(base: &str) -> Result<Url> {
     ensure!(
         !base.contains(['\\', '@']) && !base.chars().any(|c| c.is_whitespace() || c.is_control()),
         "invalid provider base_url"
@@ -132,6 +132,33 @@ fn bearer(key: &str) -> Result<HeaderValue> {
     let mut value = HeaderValue::from_str(&format!("Bearer {key}"))?;
     value.set_sensitive(true);
     Ok(value)
+}
+
+/// Query only the fixed OpenAI-compatible catalog path. Never follow a
+/// redirect, even for unauthenticated loopback providers.
+pub(crate) async fn compatible_models(base: &str, key: Option<&str>) -> Result<Vec<String>> {
+    let mut url = completions_url(base)?;
+    url.path_segments_mut()
+        .map_err(|_| anyhow::anyhow!("invalid base URL"))?
+        .pop()
+        .pop()
+        .push("models");
+    let mut request = client()?.get(url);
+    if let Some(key) = key {
+        request = request.header(AUTHORIZATION, bearer(key)?);
+    }
+    let payload = response(request, 4 * 1024 * 1024).await?;
+    let data = payload["data"].as_array().context("missing catalog")?;
+    let mut ids: Vec<_> = data
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .filter(|id| !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control))
+        .filter(|id| key.is_none_or(|key| !id.contains(key)))
+        .map(str::to_owned)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
 }
 
 impl Host {
@@ -201,7 +228,7 @@ impl ModelClient {
         expected: Option<&str>,
     ) -> Result<Self> {
         match backend {
-            Backend::Bamboo {} => Self::discover(port, expected).await,
+            Backend::Bamboo { model } => Self::discover(port, expected, model.as_deref()).await,
             Backend::OpenaiCompatible {
                 base_url,
                 model,
@@ -256,7 +283,7 @@ impl ModelClient {
         }
     }
 
-    fn model_id(&self, image: bool) -> &str {
+    pub(crate) fn model_id(&self, image: bool) -> &str {
         if image {
             if let Provider::Bamboo { vision: Some(id) } = &self.provider {
                 return id;
@@ -311,6 +338,29 @@ impl ModelClient {
         Ok(request
             .header("Content-Type", "application/json")
             .body(serde_json::to_vec(&body)?))
+    }
+
+    /// A fixed text-only probe. Do not include user input, app details,
+    /// desktop captures or the assistant response in the settings UI.
+    pub(crate) async fn probe(&self, key: Option<&str>) -> Result<()> {
+        let mut request = self.chat_request("Reply only OK.", json!("ping"), false, false)?;
+        if let Some(key) = key {
+            ensure!(
+                matches!(
+                    self.provider,
+                    Provider::Compatible {
+                        api_key_env: None,
+                        ..
+                    }
+                ),
+                "unexpected credential"
+            );
+            request = request.header(AUTHORIZATION, bearer(key)?);
+        }
+        let response: stream::Envelope = read_json(send(request).await?, 64 * 1024).await?;
+        let text = response.buffered(self.response_model(false))?.content;
+        ensure!(text.is_some_and(|s| !s.trim().is_empty()), "missing reply");
+        Ok(())
     }
 
     pub(crate) async fn complete<T: DeserializeOwned>(

@@ -36,6 +36,10 @@ pub struct Options {
     /// Bamboo HTTP port on 127.0.0.1 (default 9562).
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
     port: Option<u16>,
+    /// Preview a local model on a window without network planning or input dispatch.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[arg(long, requires="window", value_parser=["dexter","vlx","qwen"], conflicts_with_all=["port","model","execute","expect","vision","stream","local_match","ocr","jiandu","max_steps","shared","prewarm"])]
+    local_model: Option<String>,
     /// Pin an exact model or account/model. Defaults to Bamboo's selected chat model.
     #[arg(long)]
     model: Option<String>,
@@ -950,6 +954,8 @@ pub(crate) async fn panel(
         local_only: local,
         max_steps: 6,
         port: None,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        local_model: None,
         model: None,
         engine: None,
         search: false,
@@ -971,7 +977,7 @@ pub async fn run(mut options: Options) -> Result<()> {
     if !options.local_only && !options.search {
         let backend = config::load()?.backend;
         ensure!(
-            options.port.is_none() || matches!(backend, Backend::Bamboo {}) || options.shared,
+            options.port.is_none() || matches!(backend, Backend::Bamboo { .. }) || options.shared,
             "--port is specific to Bamboo"
         );
         if matches!(backend, Backend::Local {} | Backend::Acp { .. }) {
@@ -1028,6 +1034,12 @@ pub async fn run(mut options: Options) -> Result<()> {
         None
     };
     let mut desktop = Desktop::new(window.clone()).await?;
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if let Some(model) = &options.local_model {
+        ensure!(!options.execute, "local inference is preview-only");
+        let frame = planning_frame(&mut desktop, false).await?;
+        return crate::models::inference::preview(model, &options.goal, &frame.jpeg).await;
+    }
     eprintln!(
         "Ready in {} ms. Move the pointer or press Ctrl-C to stop.",
         started.elapsed().as_millis()

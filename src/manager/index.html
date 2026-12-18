@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nova · 模型中心</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect fill='%230C3934' width='40' height='40' rx='12'/%3E%3Cpath fill='%2396FFD6' d='M20 5Q21 19 35 20Q21 21 20 35Q19 21 5 20Q19 19 20 5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/nova.css">
+<script defer src="/nova.js"></script>
+</head>
+<body>
+<header><div class="wrap brandbar">
+<svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#0b3934"/><g fill="#98ffda"><path d="M19 5Q20.5 18.5 34 20Q20.5 21.5 19 35Q17.5 21.5 4 20Q17.5 18.5 19 5"/><circle cx="29" cy="10" r="2"/></g></svg>
+<strong>Nova</strong><span class="divider"></span><span data-en="Model center">模型中心</span>
+<div class="grow"></div><button class="ghost" id="lang" data-icon="globe">EN</button>
+<button class="ghost" id="refresh" data-icon="refresh" data-en="Refresh">刷新</button>
+</div></header>
+<main class="wrap">
+<div id="alert" role="alert" hidden></div>
+<section class="hero" aria-labelledby="active">
+<svg id="waves" viewBox="0 0 600 270" preserveAspectRatio="none" aria-hidden="true"></svg>
+<div class="hero-content">
+<div class="eyebrow"><span data-en="Current connection">当前连接</span><span class="badge" id="state" role="status">…</span></div>
+<h1 id="active">…</h1>
+<div class="routes" id="routes"></div>
+<div class="actions"><button class="light" id="change" data-icon="switch" data-en="Change connection">切换连接</button>
+<button id="probe" data-icon="pulse" class="glass" data-en="Test connection">测试连接</button></div>
+</div>
+</section>
+<section aria-labelledby="library" id="library-section">
+<div class="library-head"><h2 id="library" data-en="Local models">本地模型</h2><span id="count"></span>
+<div class="grow"></div><div class="segments" role="group">
+<button data-filter="all" aria-pressed="true" data-en="All">全部</button>
+<button data-filter="vision" aria-pressed="false" data-en="Vision">视觉</button>
+<button data-filter="speech" aria-pressed="false" data-en="Speech">语音</button>
+</div></div>
+<div class="list" id="list" aria-live="polite"><p class="empty" data-en="Reading model files…">正在读取模型文件…</p></div>
+<div class="storage"><span data-icon="folder"></span><span data-en="Storage">存储位置</span><code id="root">—</code><button class="link" id="copy" data-en="Copy path">复制路径</button></div>
+</section>
+</main>
+<dialog id="settings" aria-labelledby="dialog-title">
+<form id="form" autocomplete="off">
+<div class="heading"><h2 id="dialog-title" data-en="Change connection">切换连接</h2><button type="button" data-close data-icon="close" class="ghost"></button></div>
+<div class="fields">
+<label for="kind" data-en="Connection type">连接方式</label>
+<select id="kind">
+<option value="bamboo" data-en="Bamboo">Bamboo</option>
+<option value="openai-compatible" data-en="OpenAI-compatible API">OpenAI 兼容接口</option>
+<option value="local" data-en="Local commands only · no LLM">仅本机指令 · 不用大模型</option>
+<option value="acp" data-en="ACP · configured agent" hidden>ACP · 已配置的代理</option>
+</select>
+<div id="bamboo-choice" hidden>
+<label for="bamboo-model" data-en="Chat model">对话模型</label>
+<select id="bamboo-model"></select>
+</div>
+<div id="preset"></div>
+<div id="custom" hidden>
+<label for="url" data-en="API base URL">接口地址</label>
+<input type="url" id="url" spellcheck="false" placeholder="https://api.example.com/v1" maxlength="2048">
+<div class="choices"><button type="button" data-url="http://127.0.0.1:9562/openai/v1">Bamboo</button><button type="button" data-url="http://127.0.0.1:11434/v1">Ollama</button><button type="button" data-url="http://127.0.0.1:1234/v1">LM Studio</button></div>
+<label for="key" data-en="API key">API 密钥</label>
+<input id="key" type="password" autocomplete="new-password" maxlength="8192" spellcheck="false">
+<p class="hint" id="auth"></p>
+<label for="model" data-en="Model ID">模型 ID</label>
+<div class="line"><input id="model" maxlength="512" placeholder="deepseek-flash" spellcheck="false"><button type="button" id="load" data-icon="list" data-en="Fetch models">获取列表</button></div>
+<select id="models" aria-label="Models" hidden></select>
+<label class="check"><input type="checkbox" id="vision"><span data-en="Allow this model to receive window images">允许向这个模型发送窗口图像</span></label>
+<p class="hint" data-en="Enable only for models that accept images. The connection test sends a short text request.">仅在模型支持看图时开启。测试连接只发送一条简短的文字请求。</p>
+</div>
+<div id="feedback" role="status" hidden></div>
+</div>
+<div class="footer"><button type="button" id="test" data-icon="pulse" data-en="Test connection">测试连接</button><div class="grow"></div><button type="submit" id="save" class="primary" data-en="Save and use">保存并使用</button></div>
+</form></dialog>
+<dialog id="details" aria-labelledby="model-name"><div class="heading"><h2 id="model-name"></h2><button data-close data-icon="close" class="ghost"></button></div><div id="spec"></div></dialog>
+<div id="toast" hidden role="status"></div>
+</body></html>

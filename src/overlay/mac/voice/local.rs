@@ -2,27 +2,20 @@
 //! per-utterance decoder state. Model loading and inference stay off AppKit.
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
-use std::{
-    path::PathBuf,
-    sync::{mpsc, Mutex},
-};
+use std::sync::{mpsc, Mutex};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext};
 
 const SHA256: &str = "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898";
 const SIZE: u64 = 59_707_625;
 static MODEL: Mutex<Option<WhisperContext>> = Mutex::new(None);
 
-fn path() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("HOME")?).join(".nova/models/whisper/ggml-base-q5_1.bin"))
-}
-
 pub(super) fn installed() -> bool {
-    path().is_some_and(|p| p.is_file())
+    crate::models::whisper_file().is_ok_and(|p| p.is_file())
 }
 
 fn load() -> Result<WhisperContext> {
     whisper_rs::install_logging_hooks();
-    let file = std::fs::File::open(path().context("no model path")?)?;
+    let file = std::fs::File::open(crate::models::whisper_file().context("no model path")?)?;
     ensure!(file.metadata()?.len() == SIZE, "incomplete voice model");
     let mut bytes = Vec::with_capacity(SIZE as usize);
     use std::io::Read;

@@ -146,11 +146,50 @@ impl Host {
 }
 
 impl ModelClient {
-    pub(super) async fn discover(port: u16, expected: Option<&str>) -> Result<Self> {
+    pub(crate) async fn bamboo_models(port: u16) -> Result<Vec<String>> {
+        let catalog = Host::new(port)?.catalog().await?;
+        let mut ids: Vec<_> = catalog
+            .data
+            .iter()
+            .filter(|e| e.identity().is_some() && e.id.len() <= 512)
+            .map(|e| e.id.clone())
+            .collect();
+        ids.sort();
+        // Ambiguous catalog entries cannot be selected, even with a full ID.
+        Ok(ids
+            .chunk_by(|a, b| a == b)
+            .filter(|group| group.len() == 1)
+            .map(|group| group[0].clone())
+            .collect())
+    }
+
+    pub(super) async fn discover(
+        port: u16,
+        expected: Option<&str>,
+        pinned: Option<&str>,
+    ) -> Result<Self> {
         let host = Host::new(port)?;
-        let (catalog, defaults) =
-            tokio::try_join!(host.catalog(), host.defaults()).context(Setup::Connection)?;
-        let (model, vision) = catalog.select(defaults, expected).context(Setup::Chat)?;
+        let (catalog, defaults) = if pinned.is_some() {
+            (host.catalog().await.context(Setup::Connection)?, None)
+        } else {
+            tokio::try_join!(host.catalog(), host.defaults()).context(Setup::Connection)?
+        };
+        let (model, vision) = if let Some(pin) = pinned {
+            let entry = catalog.exact(pin).context(Setup::Chat)?;
+            ensure!(
+                expected.is_none_or(
+                    |id| id == pin || entry.identity().is_some_and(|(_, name)| name == id)
+                ),
+                "model conflicts with the configured Bamboo selection"
+            );
+            let vision = catalog
+                .bamboo_vision_model
+                .as_deref()
+                .filter(|id| catalog.exact(id).is_some() && (expected.is_none() || *id == pin));
+            (entry.id.as_str(), vision)
+        } else {
+            catalog.select(defaults, expected).context(Setup::Chat)?
+        };
         Ok(Self {
             client: host.client,
             endpoint: completions_url(&format!("{}/openai/v1", host.url))?,
@@ -250,13 +289,22 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let m = ModelClient::discover(port, None).await.unwrap();
+        let m = ModelClient::discover(port, None, None).await.unwrap();
+        let custom = ModelClient::discover(port, None, Some(CHAT)).await.unwrap();
+        assert_eq!(custom.model_id(false), CHAT);
+        assert_eq!(custom.model_id(true), VISION);
+        assert!(ModelClient::discover(port, None, Some("missing"))
+            .await
+            .is_err());
+        assert!(ModelClient::discover(port, Some(VISION), Some(CHAT))
+            .await
+            .is_err());
         assert_eq!(m.chat("hi", |_| {}).await.unwrap(), "Hello");
         let _: Value = m
             .complete("check", json!([{"type":"image_url"}]), true)
             .await
             .unwrap();
-        let pinned = ModelClient::discover(port, Some(CHAT)).await.unwrap();
+        let pinned = ModelClient::discover(port, Some(CHAT), None).await.unwrap();
         assert!(!pinned.supports_vision());
         assert!(pinned
             .chat_request("check", json!([]), true, false)

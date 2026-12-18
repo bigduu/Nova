@@ -1,5 +1,5 @@
 //! Per-user settings, never read from an application-controlled working directory.
-//! Pin settings and the credential source before starting any desktop workers.
+//! Reload the selected backend while pinning environment credentials and ACP commands at startup.
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -10,16 +10,19 @@ use std::sync::OnceLock;
 pub(crate) struct Config {
     #[serde(default)]
     pub backend: Backend,
+    saved_acp: Option<Backend>,
     #[serde(default)]
     pub semantic: Semantic,
     #[serde(default)]
     pub desktop: Desktop,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum Backend {
-    Bamboo {},
+    Bamboo {
+        model: Option<String>,
+    },
     #[serde(rename = "openai-compatible")]
     OpenaiCompatible {
         base_url: String,
@@ -38,7 +41,7 @@ pub(crate) enum Backend {
 
 impl Default for Backend {
     fn default() -> Self {
-        Self::Bamboo {}
+        Self::Bamboo { model: None }
     }
 }
 
@@ -73,7 +76,17 @@ pub(crate) enum Mode {
     Shared,
 }
 
+impl Config {
+    pub(crate) fn acp(&self) -> Option<&Backend> {
+        match &self.backend {
+            backend @ Backend::Acp { .. } => Some(backend),
+            _ => self.saved_acp.as_ref(),
+        }
+    }
+}
+
 struct Settings {
+    source: Option<(PathBuf, bool)>,
     config: Option<Config>,
     token: Option<String>,
 }
@@ -102,6 +115,10 @@ fn parse(text: &str) -> Result<Config> {
             "use keychain or the name of an API key variable ending in _KEY or _TOKEN"
         );
     }
+    ensure!(
+        matches!(cfg.saved_acp, None | Some(Backend::Acp { .. })),
+        "invalid saved ACP"
+    );
     Ok(cfg)
 }
 
@@ -112,11 +129,7 @@ fn read() -> Result<Settings> {
         .or_else(|| std::env::home_dir().map(|p| p.join(".nova/config.toml")))
         .context("missing Nova home")?;
     ensure!(path.is_absolute(), "NOVA_CONFIG must be absolute");
-    let config = match std::fs::read_to_string(path) {
-        Ok(text) => Some(parse(&text)?),
-        Err(e) if !explicit && e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => anyhow::bail!("unable to read Nova config.toml"),
-    };
+    let config = read_config(&path, explicit)?;
     let token = match config.as_ref().map(|c| &c.backend) {
         Some(Backend::OpenaiCompatible {
             api_key_env: Some(name),
@@ -124,7 +137,19 @@ fn read() -> Result<Settings> {
         }) if name != "keychain" => std::env::var(name).ok(),
         _ => None,
     };
-    Ok(Settings { config, token })
+    Ok(Settings {
+        source: Some((path, explicit)),
+        config,
+        token,
+    })
+}
+
+fn read_config(path: &std::path::Path, explicit: bool) -> Result<Option<Config>> {
+    Ok(match std::fs::read_to_string(path) {
+        Ok(text) => Some(parse(&text)?),
+        Err(e) if !explicit && e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => anyhow::bail!("unable to read Nova config.toml"),
+    })
 }
 
 /// Called once at executable startup, before logging or any worker threads.
@@ -152,6 +177,7 @@ fn settings() -> Result<&'static Settings> {
     #[cfg(test)]
     let result = SETTINGS.get_or_init(|| {
         Ok(Settings {
+            source: None,
             config: None,
             token: None,
         })
@@ -162,7 +188,35 @@ fn settings() -> Result<&'static Settings> {
 }
 
 pub(crate) fn load() -> Result<Config> {
-    Ok(settings()?.config.clone().unwrap_or_default())
+    settings()?.current()
+}
+
+impl Settings {
+    fn current(&self) -> Result<Config> {
+        let Some((path, explicit)) = &self.source else {
+            return Ok(self.config.clone().unwrap_or_default());
+        };
+        let cfg = read_config(path, *explicit)?.unwrap_or_default();
+        if let Some(acp) = cfg.acp() {
+            ensure!(
+                self.config.as_ref().and_then(Config::acp) == Some(acp),
+                "restart Nova after changing ACP commands"
+            );
+        }
+        Ok(cfg)
+    }
+
+    fn env_secret(&self, name: &str, url: &str) -> Result<String> {
+        ensure!(
+            matches!(self.config.as_ref().map(|c| &c.backend),
+            Some(Backend::OpenaiCompatible { base_url, api_key_env: Some(bound), .. })
+            if bound == name && base_url.trim_end_matches('/') == url.trim_end_matches('/')),
+            "credential does not match the original endpoint"
+        );
+        self.token
+            .clone()
+            .context("missing configured Nova API key")
+    }
 }
 
 pub(crate) fn secret(env: Option<&str>, base_url: &str) -> Result<Option<String>> {
@@ -170,16 +224,135 @@ pub(crate) fn secret(env: Option<&str>, base_url: &str) -> Result<Option<String>
     let token = if name == "keychain" {
         os_secret(base_url.trim_end_matches('/'))?
     } else {
-        settings()?
-            .token
-            .clone()
-            .context("missing configured Nova API key")?
+        settings()?.env_secret(name, base_url)?
     };
     ensure!(
         !token.is_empty() && token.len() <= 8192 && token.bytes().all(|b| b.is_ascii_graphic()),
         "invalid Nova API key"
     );
     Ok(Some(token))
+}
+
+/// Update only the selected backend. A saved command can be restored but the
+/// settings page never receives its path or arguments.
+pub(crate) fn save(backend: &Backend, key: Option<&str>) -> Result<()> {
+    static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _lock = WRITE.lock().map_err(|_| anyhow::anyhow!("save"))?;
+    let settings = settings()?;
+    let (path, explicit) = settings.source.as_ref().context("config")?;
+    let cfg = settings.current()?;
+    write_config(path, *explicit, &cfg, backend, key)
+}
+
+fn write_config(
+    path: &std::path::Path,
+    explicit: bool,
+    cfg: &Config,
+    backend: &Backend,
+    key: Option<&str>,
+) -> Result<()> {
+    use std::{fs, io::Write};
+    use toml_edit::{value, DocumentMut, Item, Table};
+    let original = match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            ensure!(metadata.is_file(), "config");
+            fs::read_to_string(path)?
+        }
+        Err(e) if !explicit && e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let original_cfg = parse(&original)?;
+    ensure!(
+        original_cfg.backend == cfg.backend && original_cfg.acp() == cfg.acp(),
+        "config"
+    );
+    let mut document: DocumentMut = original.parse().map_err(|_| anyhow::anyhow!("config"))?;
+    if matches!(cfg.backend, Backend::Acp { .. }) {
+        document["saved_acp"] = document["backend"].clone();
+    }
+    let mut table = Table::new();
+    match backend {
+        Backend::Bamboo { model } => {
+            table["type"] = value("bamboo");
+            if let Some(id) = model {
+                table["model"] = value(id);
+            }
+        }
+        Backend::Local {} => table["type"] = value("local"),
+        Backend::Acp { .. } => ensure!(cfg.acp() == Some(backend), "acp"),
+        Backend::OpenaiCompatible {
+            base_url,
+            model,
+            api_key_env,
+            vision,
+        } => {
+            table["type"] = value("openai-compatible");
+            table["base_url"] = value(base_url);
+            table["model"] = value(model);
+            table["vision"] = value(*vision);
+            if let Some(auth) = api_key_env {
+                table["api_key_env"] = value(auth);
+            }
+        }
+    }
+    document["backend"] = if matches!(backend, Backend::Acp { .. }) {
+        document.remove("saved_acp").context("acp")?
+    } else {
+        Item::Table(table)
+    };
+    let text = document.to_string();
+    ensure!(&parse(&text)?.backend == backend, "config");
+    let dir = path.parent().context("config")?;
+    fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(text.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    if let Some(key) = key {
+        let Backend::OpenaiCompatible {
+            base_url,
+            api_key_env: Some(auth),
+            ..
+        } = backend
+        else {
+            anyhow::bail!("credential");
+        };
+        ensure!(auth == "keychain", "credential");
+        store_secret(base_url.trim_end_matches('/'), key).context("credential")?;
+    }
+    tmp.persist(path).map_err(|_| anyhow::anyhow!("save"))?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn store_secret(url: &str, key: &str) -> Result<()> {
+    security_framework::passwords::set_generic_password("Nova Live", url, key.as_bytes())
+        .map_err(|_| anyhow::anyhow!("credential"))
+}
+
+#[cfg(windows)]
+fn store_secret(url: &str, key: &str) -> Result<()> {
+    use windows::{
+        core::PWSTR,
+        Win32::Security::Credentials::{
+            CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+        },
+    };
+    let mut name: Vec<_> = format!("Nova Live/{url}")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut secret: Vec<_> = key.encode_utf16().collect();
+    let item = CREDENTIALW {
+        Type: CRED_TYPE_GENERIC,
+        TargetName: PWSTR(name.as_mut_ptr()),
+        Persist: CRED_PERSIST_LOCAL_MACHINE,
+        CredentialBlobSize: (secret.len() * 2) as u32,
+        CredentialBlob: secret.as_mut_ptr().cast(),
+        ..Default::default()
+    };
+    // SAFETY: both backing buffers outlive the synchronous write and the
+    // generic credential format matches the UTF-16 reader below.
+    unsafe { CredWriteW(&item, 0) }.map_err(|_| anyhow::anyhow!("credential"))
 }
 
 #[cfg(target_os = "macos")]
@@ -252,13 +425,69 @@ mod tests {
     fn panel_and_cli_discover_bamboo_unless_explicitly_overridden() {
         assert!(matches!(
             parse("[desktop]\nfloating_ball=true").unwrap().backend,
-            Backend::Bamboo {}
+            Backend::Bamboo { model: None }
         ));
         assert!(matches!(
             parse("[backend]\ntype='local'").unwrap().backend,
             Backend::Local {}
         ));
-        assert!(matches!(load().unwrap().backend, Backend::Bamboo {}));
+        assert!(matches!(
+            load().unwrap().backend,
+            Backend::Bamboo { model: None }
+        ));
         assert!(parse("[backend]\ntype='local'\nbase_url='oops'").is_err());
+    }
+
+    #[test]
+    fn saved_backend_is_visible_without_restart_preserving_desktop_semantic_and_acp() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let text="# retained\n[desktop]\nfloating_ball=true\n[semantic]\nmode='shared'\n[backend]\ntype='acp'\ncommand='example'\nargs=['--stdio']\n";
+        std::fs::write(&path, text).unwrap();
+        let settings = Settings {
+            source: Some((path.clone(), true)),
+            config: Some(parse(text).unwrap()),
+            token: None,
+        };
+        let first = settings.current().unwrap();
+        let compatible = Backend::OpenaiCompatible {
+            base_url: "http://127.0.0.1:4321/v1".into(),
+            model: "assign/me".into(),
+            api_key_env: None,
+            vision: true,
+        };
+        write_config(&path, true, &first, &compatible, None).unwrap();
+        let second = settings.current().unwrap();
+        assert!(second.backend == compatible && second.desktop.floating_ball);
+        assert!(second.semantic.mode == Mode::Shared && second.acp() == Some(&first.backend));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("# retained"));
+        write_config(&path, true, &second, &first.backend, None).unwrap();
+        assert!(settings.current().unwrap().backend == first.backend);
+        std::fs::write(&path, text.replace("example", "changed")).unwrap();
+        assert!(settings.current().is_err());
+    }
+
+    #[test]
+    fn startup_env_value_is_bound_to_original_url_and_name() {
+        let text="[backend]\ntype='openai-compatible'\nbase_url='https://example.com/v1'\nmodel='demo'\napi_key_env='NOVA_API_KEY'";
+        let settings = Settings {
+            source: None,
+            config: Some(parse(text).unwrap()),
+            token: Some("fixture".into()),
+        };
+        assert_eq!(
+            settings
+                .env_secret("NOVA_API_KEY", "https://example.com/v1")
+                .unwrap(),
+            "fixture"
+        );
+        assert!(settings
+            .env_secret("OTHER_KEY", "https://example.com/v1")
+            .is_err());
+        assert!(settings
+            .env_secret("NOVA_API_KEY", "https://example.net/v1")
+            .is_err());
     }
 }

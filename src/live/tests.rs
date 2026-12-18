@@ -15,6 +15,8 @@ fn options() -> Options {
     Options {
         window: Some("Test".into()),
         port: None,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        local_model: None,
         model: None,
         stream: false,
         prewarm: false,

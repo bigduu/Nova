@@ -32,6 +32,32 @@ macOS/Windows desktop control or model reasoning. The reproduction notes explain
 the `--npx` adapter and isolated browser.
 
 
+## Model center
+
+Choose **Models & Connections** from the Nova menu, press ⌘, on Mac or Ctrl+,
+on Windows in the Live field, or run `nova settings`. Nova opens a local page
+in the default browser. Keep Nova running while the page or a download is in use.
+For a headless launch, `nova settings --no-open` prints a private session URL.
+Treat the whole URL as private.
+
+- Choose **Bamboo** to follow the default or pin a specific chat model for Nova.
+  Vision still follows Bamboo's separate selection. A missing pin stops the request.
+- Choose an **OpenAI-compatible API** to enter a base URL and model ID or fetch
+  the provider's model list. Local Ollama and LM Studio presets are available.
+  Use HTTPS outside loopback. New keys go into the OS credential store. Enable
+  image sharing separately. **Test connection** sends a short text request.
+- **Local models** includes download, resume, cancel and SHA-256 verification.
+  Installed means the expected files and sizes are present. Click **Verify** for
+  a full hash check. The default directory is `~/.nova/models`. To use another
+  existing directory, set `NOVA_MODELS_DIR` to its absolute path before launch.
+  If a linked drive is offline, Nova stops instead of using the internal drive.
+
+Downloads are independent of the chat connection. Whisper serves local speech
+on supported builds. Dexter, VLX and Qwen are for local visual previews on Apple
+silicon. Run `inference/setup-macos.sh` once for the optional Python runtimes.
+Use `nova models list`, `nova models pull dexter`, `nova models verify dexter`
+or `nova models infer dexter --image screenshot.png "Find Search"`.
+
 ## Floating desktop assistant (development preview)
 
 Run `nova overlay` or choose **Show / Hide Nova Live** from the Nova.app menu on macOS.
@@ -80,8 +106,9 @@ default in Bamboo. Only a separately admitted Vision route may receive images.
 Older servers without the defaults endpoint retain their pinned Vision route.
 Exact local button actions work offline.
 
-To override discovery, create `~/.nova/config.toml` or set `NOVA_CONFIG` to an absolute
-path and restart. Replace the URL and model ID with your OpenAI-compatible service.
+Nova reads connection changes from `~/.nova/config.toml` on the next request.
+Restart after changing `NOVA_CONFIG` (an absolute path), environment credentials or
+the configured ACP command. Replace the URL and model ID with your service.
 
 ```toml
 [backend]

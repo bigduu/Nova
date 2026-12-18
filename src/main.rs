@@ -8,6 +8,8 @@ mod agent;
 mod config;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod live;
+mod manager;
+mod models;
 mod overlay;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod provider;
@@ -160,6 +162,18 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// Open Nova's model and connection settings in the default browser.
+    Settings {
+        /// Print the private local page URL instead of launching a browser.
+        #[arg(long)]
+        no_open: bool,
+    },
+    /// Download, resume, inspect or verify local model files.
+    Models {
+        #[command(subcommand)]
+        command: models::Command,
+    },
+
     /// Plan a task using native desktop and connected Bamboo MCP tools.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Agent(agent::Options),
@@ -267,6 +281,10 @@ fn main() -> Result<()> {
         return nova::browser::run(command);
     }
 
+    if let Some(Commands::Models { command }) = cli.command.as_ref() {
+        return models::run(command);
+    }
+
     // The sidecar code path does not call Nova's desktop APIs: dispatch it
     // before CoreGraphics, UI Automation, or permission diagnostics. This
     // keeps those APIs out of the launcher path, but macOS ultimately decides
@@ -307,6 +325,10 @@ fn main() -> Result<()> {
         .enable_all()
         .build()
         .context("create Nova async runtime")?;
+
+    if let Some(Commands::Settings { no_open }) = &cli.command {
+        return runtime.block_on(manager::run(*no_open));
+    }
 
     if let Some(Commands::Acp { goal }) = &cli.command {
         let config::Backend::Acp { command, args } = config::load()?.backend else {

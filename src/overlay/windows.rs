@@ -15,7 +15,7 @@ use windows::{
             HiDpi::GetDpiForSystem,
             Input::KeyboardAndMouse::{
                 GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_D,
-                VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT,
+                VK_ESCAPE, VK_MENU, VK_OEM_COMMA, VK_RETURN, VK_SHIFT,
             },
             WindowsAndMessaging::*,
         },
@@ -388,14 +388,21 @@ pub(super) fn run(ui: Ui) -> Result<()> {
                     ACTION.set(STOP);
                 }
             } else if msg.message == WM_KEYDOWN
-                && msg.wParam.0 == VK_D.0 as usize
+                && (msg.wParam.0 == VK_D.0 as usize || msg.wParam.0 == VK_OEM_COMMA.0 as usize)
                 && msg.hwnd == input
                 && GetKeyState(VK_CONTROL.0 as i32) < 0
                 && GetKeyState(VK_MENU.0 as i32) >= 0
                 && GetKeyState(VK_SHIFT.0 as i32) >= 0
             {
                 if msg.lParam.0 & (1 << 30) == 0 {
-                    ACTION.set(DICTATE);
+                    if msg.wParam.0 == VK_OEM_COMMA.0 as usize {
+                        controls.settings();
+                        if voice.is_some() {
+                            ACTION.set(STOP);
+                        }
+                    } else {
+                        ACTION.set(DICTATE);
+                    }
                 }
             } else if msg.message == WM_KEYDOWN
                 && msg.wParam.0 == VK_RETURN.0 as usize

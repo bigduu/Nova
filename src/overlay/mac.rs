@@ -4,6 +4,7 @@ mod menu;
 mod voice;
 
 const DICTATE: usize = 6;
+const SETTINGS: usize = 7;
 
 use super::{controls::*, Ui};
 use anyhow::{Context, Result};
@@ -58,6 +59,8 @@ define_class!(
                     let command = match key.as_str() {
                         "w" => Some(QUIT),
                         "d" => Some(DICTATE),
+                        // Pinyin can supply a full-width comma even with ⌘ held.
+                        "," | "，" => Some(SETTINGS),
                         "\r" | "\u{3}" => Some(APPROVE),
                         _ => None,
                     };
@@ -349,6 +352,14 @@ impl Panel {
         self.window.invalidateShadow();
     }
 
+    fn settings(&self) {
+        if self.voice.borrow_mut().take().is_some() {
+            self.controls.borrow_mut().view.message.clear();
+            self.render();
+        }
+        self.controls.borrow().settings();
+    }
+
     fn hide(&self) {
         // Never let pending approvals or queued input survive a deliberate hide.
         self.voice.borrow_mut().take();
@@ -416,6 +427,10 @@ impl Panel {
         }
         if action == QUIT {
             return false;
+        }
+        if action == SETTINGS {
+            self.settings();
+            return true;
         }
         let mut controls = self.controls.borrow_mut();
         if self.input.isHidden() || !self.window.isKeyWindow() {

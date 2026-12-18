@@ -191,7 +191,7 @@ async fn session_with(
     mut dispatch: impl AsyncFnMut(&Tools, &Tool, Map<String, Value>) -> Result<String>,
 ) -> Result<()> {
     let backend = config::load()?.backend;
-    let bamboo = matches!(backend, Backend::Bamboo {});
+    let bamboo = matches!(backend, Backend::Bamboo { .. });
     ensure!(
         bamboo || opts.port.is_none(),
         "--port requires the Bamboo backend"
