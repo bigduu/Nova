@@ -36,13 +36,20 @@
   视觉模型仍由 Bamboo 独立管理。
 - 选择 **OpenAI 兼容接口** 后可以填写地址和模型 ID，也可以获取模型列表。页面提供 Ollama、
   LM Studio 等本机地址。远程地址须使用 HTTPS。新密钥存入系统凭据库。发送图像需要另行开启，
-  测试连接只会发送一条简短的文本请求。
+  测试连接只会发送一条简短的文本请求。基础地址会自动追加 /chat/completions，
+  完整 POST 地址按原路径调用，需要手动填写模型 ID。SSE 流式接收 OpenAI Chat Completions
+  事件，直到 [DONE]。JSON 一次返回。自动模式沿用原有行为，对话流式输出，测试和决策用 JSON。
+  Nova 不会切换响应方式重试同一个请求。
 - **本地模型**支持下载、取消、断点续传和 SHA-256 校验。已安装表示文件和大小符合预期，
   点击校验会检查全部文件的哈希值。默认目录为 `~/.nova/models`，也可以在启动前将
   `NOVA_MODELS_DIR` 设为现有目录的绝对路径。已链接的外置磁盘离线时会停止下载。
 
-下载不会改变对话连接。Whisper 在支持的版本中用于离线语音识别。Dexter、VLX 和 Qwen
-用于 Apple 芯片 Mac 的本地视觉预览，首次使用需运行 `inference/setup-macos.sh` 安装可选环境。
+在 Apple 芯片 Mac 上首次运行 `inference/setup-macos.sh` 安装推理环境。下载后点模型右侧的**使用**，
+下次在悬浮框输入时直接在本机推理，无需连接 Bamboo。**Qwen** 支持文字问答，以「定位」开头可查看当前窗口。
+**Dexter** 定位控件，**VLX** 判断当前窗口中的任务是否完成。视觉预览不会点击。支持 Whisper 的版本会自动使用它转写语音。
+首次使用需从磁盘加载权重，Nova 会保留一个推理进程，空闲十分钟释放。手动配置时在 `[backend]` 下填
+`type = "on-device"`，将 model 设为 "qwen"、"dexter" 或 "vlx"。这些模型不提供 `nova agent` 工具规划。
+
 命令行也支持 `nova models list`、`nova models pull dexter`、`nova models verify dexter`
 和 `nova models infer dexter --image screenshot.png "找到搜索按钮"`。
 
@@ -95,6 +102,8 @@ base_url = "http://127.0.0.1:3425/v1"
 model = "your-model-id"
 api_key_env = "NOVA_API_KEY"
 vision = false
+transport = "auto"  # auto、sse 或 json
+endpoint = false    # 完整 POST 地址填 true
 
 [desktop]
 floating_ball = true

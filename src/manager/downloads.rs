@@ -64,6 +64,14 @@ impl Downloads {
             .as_ref()
             .map_or(Value::Null, |job| job.description());
         let mut inventory = models::inventory()?;
+        if let Some(rows) = inventory["models"].as_array_mut() {
+            for row in rows {
+                let id = row["id"].as_str().unwrap_or("");
+                row["selectable"] = Value::Bool(
+                    row["status"] == "installed" && id != "whisper" && models::ready(id).is_ok(),
+                );
+            }
+        }
         inventory["job"] = job;
         Ok(inventory)
     }

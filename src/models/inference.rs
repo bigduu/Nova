@@ -74,7 +74,13 @@ pub async fn preview(model: &str, goal: &str, jpeg: &[u8]) -> Result<()> {
     .await
 }
 
-async fn invoke(name: &str, input: Option<serde_json::Value>) -> Result<()> {
+fn executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+}
+
+pub(super) fn command(name: &str) -> Result<Command> {
     let script = source(name)?;
     let snapshot = catalog()?
         .into_iter()
@@ -92,23 +98,29 @@ async fn invoke(name: &str, input: Option<serde_json::Value>) -> Result<()> {
         .join(runtime)
         .join("bin/python");
     ensure!(
-        python.is_file(),
+        executable(&python),
         "missing {}. Run inference/setup-macos.sh from the Nova source tree",
         python.display()
     );
-    let mut child = Command::new(python)
+    let mut command = Command::new(python);
+    command
         .args(["-I", "-B", "-u", "-c", script, name])
         .arg(dir)
         .env("HF_HUB_OFFLINE", "1")
         .env("HF_HUB_DISABLE_TELEMETRY", "1")
         .env("TOKENIZERS_PARALLELISM", "false")
         .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+        .kill_on_drop(true);
+    Ok(command)
+}
+
+async fn invoke(name: &str, input: Option<serde_json::Value>) -> Result<()> {
+    let mut child = command(name)?
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
             Stdio::inherit()
         })
-        .kill_on_drop(true)
         .spawn()?;
     if let Some(input) = input {
         let mut stdin = child.stdin.take().context("missing inference input")?;

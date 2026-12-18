@@ -1,7 +1,34 @@
-//! User-initiated, pinned model snapshots. No desktop access or code execution.
+//! Pinned model snapshots and optional offline inference. No desktop access.
 mod download;
+
+#[cfg_attr(
+    not(all(target_os = "macos", target_arch = "aarch64")),
+    allow(dead_code)
+)]
+#[derive(Debug, PartialEq)]
+pub(crate) enum ChatUpdate {
+    Layer(u16, u16),
+    Answer(String),
+}
+
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(crate) mod inference;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod session;
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+mod session {
+    use anyhow::{bail, Result};
+    pub(crate) fn ready(_: &str) -> Result<()> {
+        bail!("local inference requires Apple silicon macOS")
+    }
+    pub(crate) async fn chat(_: &str, _: impl FnMut(super::ChatUpdate) + Send) -> Result<String> {
+        bail!("local inference requires Apple silicon macOS")
+    }
+    pub(crate) async fn predict(_: &str, _: &str, _: &[u8]) -> Result<serde_json::Value> {
+        bail!("local inference requires Apple silicon macOS")
+    }
+}
+pub(crate) use session::{chat, predict, ready};
 #[cfg(test)]
 mod tests;
 

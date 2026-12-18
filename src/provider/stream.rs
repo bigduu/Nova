@@ -1,6 +1,6 @@
 //! Decode one data field per SSE event, using a single pinned model and choice.
 //! Only assistant content is forwarded. Reasoning fields are never displayed.
-use super::{read_json, send, ModelClient, Provider};
+use super::{read_json, send, ModelClient, Provider, Transport};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -18,7 +18,7 @@ const MAX_PLAN: usize = 64 * 1024;
 const MAX_LINE: usize = 4096;
 
 #[derive(Clone, Copy)]
-pub(super) struct ResponseModel<'a> {
+struct ResponseModel<'a> {
     expected: &'a str,
     allow_dated: bool,
 }
@@ -39,13 +39,15 @@ impl ResponseModel<'_> {
     }
 }
 
-enum Sink<'a> {
+pub(super) enum Sink<'a> {
+    /// Keep a probe or decision private until every frame has been validated.
+    Complete,
     Plan(Sender<String>),
     Chat(&'a (dyn Fn(String) + Send + Sync)),
 }
 
 impl ModelClient {
-    pub(super) fn response_model(&self, vision: bool) -> ResponseModel<'_> {
+    fn response_model(&self, vision: bool) -> ResponseModel<'_> {
         ResponseModel {
             expected: self.model_id(vision),
             allow_dated: matches!(self.provider, Provider::Compatible { .. }),
@@ -84,9 +86,18 @@ impl ModelClient {
         content: Value,
         sink: Sink<'_>,
     ) -> Result<String> {
-        // Images require an explicit, guarded non-streaming request.
+        // Only complete() may request a decision based on an image.
         ensure!(content.is_string(), "streamed plans require text");
         let request = self.chat_request(instructions, content, false, true)?;
+        self.read_reply(request, false, sink).await
+    }
+
+    pub(super) async fn read_reply(
+        &self,
+        request: reqwest::RequestBuilder,
+        vision: bool,
+        sink: Sink<'_>,
+    ) -> Result<String> {
         let mut response = send(request).await?;
         let kind = response
             .headers()
@@ -95,24 +106,41 @@ impl ModelClient {
             .and_then(|s| s.split(';').next())
             .unwrap_or_default()
             .trim();
-        let mut decoder = Decoder::new(self.response_model(false), sink);
-        if kind.eq_ignore_ascii_case("text/event-stream") {
+        // Auto keeps the old contract: probes and decisions require a complete
+        // JSON reply; text streams may receive a buffered reply to the same
+        // request. Never retry a request whose first action may have run.
+        let stream = match (self.transport(), &sink) {
+            (Transport::Auto, Sink::Complete) => false,
+            (Transport::Auto | Transport::Sse, _)
+                if kind.eq_ignore_ascii_case("text/event-stream") =>
+            {
+                true
+            }
+            (Transport::Auto | Transport::Json, _)
+                if kind.eq_ignore_ascii_case("application/json") =>
+            {
+                false
+            }
+            _ => bail!("unexpected model response content type"),
+        };
+        let mut decoder = Decoder::new(self.response_model(vision), sink);
+        if stream {
             while let Some(chunk) = response
                 .chunk()
                 .await
                 .map_err(|_| anyhow::anyhow!("model stream interrupted"))?
             {
                 decoder.push(&chunk).await?;
+                // An SSE gateway can leave the body open after a validated
+                // stop and [DONE]. Do not wait for an idle timeout.
+                if self.transport() == Transport::Sse && decoder.done {
+                    break;
+                }
             }
-        } else if kind.eq_ignore_ascii_case("application/json") {
-            // Older hosts may return a complete response to the same request.
-            // Never retry a request whose first action may have run.
-            eprintln!("{} returned a buffered response.", self.name());
+        } else {
             decoder
                 .buffered(read_json(response, MAX_EVENT).await?)
                 .await?;
-        } else {
-            bail!("unexpected model stream content type");
         }
         decoder.finish().await
     }
@@ -121,7 +149,7 @@ impl ModelClient {
 // Typed decoding also rejects duplicate model/choices/content fields.
 // The unit fields can only be absent or null.
 #[derive(Deserialize)]
-pub(super) struct Envelope {
+struct Envelope {
     model: String,
     choices: [Choice; 1],
     #[serde(rename = "error", default)]
@@ -137,9 +165,9 @@ struct Choice {
 }
 
 #[derive(Deserialize)]
-pub(super) struct Message {
+struct Message {
     role: Option<String>,
-    pub(super) content: Option<String>,
+    content: Option<String>,
     #[serde(rename = "tool_calls", default)]
     _tool_calls: (),
     #[serde(rename = "function_call", default)]
@@ -149,7 +177,7 @@ pub(super) struct Message {
 }
 
 impl Envelope {
-    pub(super) fn buffered(self, model: ResponseModel<'_>) -> Result<Message> {
+    fn buffered(self, model: ResponseModel<'_>) -> Result<Message> {
         let [choice] = self.choices;
         ensure!(
             model.accepts(&self.model)
@@ -273,6 +301,10 @@ impl<'a> Decoder<'a> {
         if let Some(text) = message.content {
             self.decoded += text.len();
             ensure!(self.decoded <= MAX_PLAN, "model plan too large");
+            if matches!(self.sink, Sink::Complete) {
+                self.action.push_str(&text);
+                return Ok(());
+            }
             if let Sink::Chat(update) = &self.sink {
                 self.action
                     .extend(text.chars().filter(|c| !c.is_control() || *c == '\n'));
@@ -315,8 +347,8 @@ impl<'a> Decoder<'a> {
             self.done && self.field.is_empty() && self.event.is_none(),
             "truncated model stream"
         );
-        if matches!(self.sink, Sink::Chat(_)) {
-            ensure!(!self.action.trim().is_empty(), "empty chat answer");
+        if !matches!(self.sink, Sink::Plan(_)) {
+            ensure!(!self.action.trim().is_empty(), "empty model reply");
             return Ok(self.action);
         }
         // The last line may lack a newline. Never release it on truncation.

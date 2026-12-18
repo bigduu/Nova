@@ -1,4 +1,4 @@
-"""Ground an instruction in one screenshot with Qwen3.5 and Apple MLX."""
+"""Local text chat and screenshot grounding with Qwen3.5 and Apple MLX."""
 import json
 
 
@@ -14,12 +14,12 @@ def _point(text, size):
     return {"found": True, "x": x, "y": y}
 
 
-def load(path, device):
+def load(path, device, *, progress=None):
     if device != "mlx":
         raise ValueError("Qwen requires Apple silicon")
     import mlx.core as mx
     import mlx.nn as nn
-    from mlx_vlm import load as load_vlm, generate
+    from mlx_vlm import load as load_vlm, generate, stream_generate
     from mlx_vlm.prompt_utils import apply_chat_template
     from mlx_vlm.structured import build_json_schema_logits_processor
 
@@ -31,22 +31,37 @@ def load(path, device):
         nn.quantize(model.language_model, bits=4, group_size=64,
                     class_predicate=lambda _, m: isinstance(m, (nn.Linear, nn.Embedding))
                     and m.weight.shape[-1] % 64 == 0)
-        for layer in model.language_model.model.layers:
+        layers = model.language_model.model.layers
+        for index, layer in enumerate(layers):
+            if progress:
+                progress(index + 1, len(layers))
             mx.eval(layer.parameters())
         mx.eval(model.parameters())
     mx.clear_cache()
 
-    # Prevent labels and Markdown from truncating a valid point. Always admit
-    # null, and validate the range again before mapping to image coordinates.
-    grammar = build_json_schema_logits_processor(processor.tokenizer, {
-        "anyOf": [
-            {"type": "null"},
-            {"type": "array", "minItems": 2, "maxItems": 2,
-             "items": {"type": "integer", "minimum": 0, "maximum": 1000}},
-        ]
-    })
+    grammar = None
 
-    def predict(image, instruction):
+    def predict(image, instruction, *, on_text=None):
+        nonlocal grammar
+        if on_text is not None:
+            prompt = apply_chat_template(processor, model.config, instruction,
+                                         num_images=0, enable_thinking=False)
+            for chunk in stream_generate(model, processor, prompt, temperature=0,
+                                         max_tokens=512, skip_special_tokens=True,
+                                         enable_thinking=False):
+                if chunk.text:
+                    on_text(chunk.text)
+            return
+
+        # The point grammar is only needed for screenshots.
+        if grammar is None:
+            grammar = build_json_schema_logits_processor(processor.tokenizer, {
+                "anyOf": [
+                    {"type": "null"},
+                    {"type": "array", "minItems": 2, "maxItems": 2,
+                     "items": {"type": "integer", "minimum": 0, "maximum": 1000}},
+                ]
+            })
         original = image.size
         frame = image.copy()
         frame.thumbnail((1024, 768))

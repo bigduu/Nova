@@ -147,6 +147,7 @@ async fn api(
                 | "connection"
                 | "save"
                 | "acp"
+                | "local_unavailable"
                 | "storage_unavailable"
                 | "job" => code.as_str(),
                 _ => "failed",

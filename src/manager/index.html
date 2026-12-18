@@ -45,7 +45,8 @@
 <label for="kind" data-en="Connection type">连接方式</label>
 <select id="kind">
 <option value="bamboo" data-en="Bamboo">Bamboo</option>
-<option value="openai-compatible" data-en="OpenAI-compatible API">OpenAI 兼容接口</option>
+<option value="on-device" data-en="Local model · Offline">本地模型 · 离线推理</option>
+<option value="openai-compatible" data-en="HTTP · OpenAI-compatible API">HTTP · OpenAI 兼容接口</option>
 <option value="local" data-en="Local commands only · no LLM">仅本机指令 · 不用大模型</option>
 <option value="acp" data-en="ACP · configured agent" hidden>ACP · 已配置的代理</option>
 </select>
@@ -53,11 +54,28 @@
 <label for="bamboo-model" data-en="Chat model">对话模型</label>
 <select id="bamboo-model"></select>
 </div>
+<div id="local-choice" hidden>
+<label for="device-model" data-en="Installed model">已安装模型</label>
+<select id="device-model"></select>
+</div>
 <div id="preset"></div>
 <div id="custom" hidden>
-<label for="url" data-en="API base URL">接口地址</label>
+<div class="protocol">
+<div><label for="address" data-en="Address type">地址类型</label>
+<select id="address">
+<option value="base" data-en="API base URL">基础地址</option>
+<option value="endpoint" data-en="Full POST URL">完整 POST 地址</option>
+</select></div>
+<div><label for="transport" data-en="Response">响应方式</label>
+<select id="transport">
+<option value="auto" data-en="Auto">自动</option>
+<option value="sse" data-en="SSE · Stream">SSE · 流式</option>
+<option value="json" data-en="JSON · Single">JSON · 一次返回</option>
+</select></div></div>
+<label for="url" data-en="API URL">接口地址</label>
 <input type="url" id="url" spellcheck="false" placeholder="https://api.example.com/v1" maxlength="2048">
-<div class="choices"><button type="button" data-url="http://127.0.0.1:9562/openai/v1">Bamboo</button><button type="button" data-url="http://127.0.0.1:11434/v1">Ollama</button><button type="button" data-url="http://127.0.0.1:1234/v1">LM Studio</button></div>
+<p id="path-note" class="hint"></p>
+<div class="choices" id="presets"><button type="button" data-url="http://127.0.0.1:9562/openai/v1">Bamboo</button><button type="button" data-url="http://127.0.0.1:11434/v1">Ollama</button><button type="button" data-url="http://127.0.0.1:1234/v1">LM Studio</button></div>
 <label for="key" data-en="API key">API 密钥</label>
 <input id="key" type="password" autocomplete="new-password" maxlength="8192" spellcheck="false">
 <p class="hint" id="auth"></p>

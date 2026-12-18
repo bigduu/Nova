@@ -11,6 +11,8 @@ fn provider(base_url: String, vision: bool) -> Backend {
         base_url,
         model: "alias".into(),
         api_key_env: None,
+        endpoint: false,
+        transport: Transport::Auto,
         vision,
     }
 }
@@ -169,4 +171,143 @@ async fn chat_reports_only_cumulative_public_content() {
         .unwrap();
     assert_eq!(answer, "你好\nWorld");
     assert_eq!(*seen.lock().unwrap(), ["你好", "你好\nWorld"]);
+}
+
+async fn custom(transport: Transport, base_url: String) -> ModelClient {
+    let backend = Backend::OpenaiCompatible {
+        base_url,
+        model: "alias".into(),
+        api_key_env: None,
+        endpoint: true,
+        transport,
+        vision: true,
+    };
+    ModelClient::from_backend(backend, 9562, None)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn explicit_transport_covers_probe_chat_plans_and_image_decisions_on_the_exact_path() {
+    for transport in [Transport::Sse, Transport::Json] {
+        let stream = transport == Transport::Sse;
+        let kind = if stream {
+            "text/event-stream"
+        } else {
+            "application/json"
+        };
+        let app = Router::new().route(
+            "/proxy/v1/",
+            post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
+                assert_eq!(body["stream"], stream);
+                assert_eq!(body["model"], "alias");
+                assert_eq!(headers["accept"], kind);
+                assert!(body.get("bamboo_require_vision").is_none());
+                let content = &body["messages"][1]["content"];
+                if content == "ping" {
+                    assert_eq!(headers[AUTHORIZATION], "Bearer ephemeral");
+                } else {
+                    assert!(!headers.contains_key(AUTHORIZATION));
+                }
+                let (first, second) = match content.as_str() {
+                    Some("ping") => ("O", "K"),
+                    Some("hello") => ("你", "好"),
+                    Some("goal") => ("{}\n", "{}"),
+                    None if content.is_array() => ("{\"ok\":", "true}"),
+                    _ => panic!("unexpected message"),
+                };
+                let reply = if stream {
+                    frame("alias", first, None)
+                        + &frame("alias", second, Some("stop"))
+                        + "data: [DONE]\n\n"
+                } else {
+                    json!({"model":"alias","choices":[{
+                        "message":{"content":format!("{first}{second}"),"reasoning_content":"private"},
+                        "finish_reason":"stop"
+                    }]}).to_string()
+                };
+                ([("Content-Type", format!("{kind}; charset=utf-8"))], reply)
+            }),
+        );
+        let model = custom(transport, serve(app).await).await;
+        model.probe(Some("ephemeral")).await.unwrap();
+        let seen = Mutex::new(Vec::new());
+        let answer = model
+            .chat("hello", |s| seen.lock().unwrap().push(s))
+            .await
+            .unwrap();
+        assert_eq!(answer, "你好");
+        let updates = seen.into_inner().unwrap();
+        if stream {
+            assert_eq!(updates, ["你", "你好"]);
+        } else {
+            assert_eq!(updates, ["你好"]);
+        }
+        let (tx, mut rx) = mpsc::channel(2);
+        model.stream_lines("plan", json!("goal"), tx).await.unwrap();
+        assert_eq!(rx.try_recv().unwrap(), "{}");
+        assert_eq!(rx.try_recv().unwrap(), "{}");
+        let decision: Value = model
+            .complete("check", json!([{"type":"image_url"}]), true)
+            .await
+            .unwrap();
+        assert_eq!(decision, json!({"ok":true}));
+    }
+}
+
+#[tokio::test]
+async fn explicit_transport_rejects_mismatched_replies_without_retries() {
+    for transport in [Transport::Sse, Transport::Json] {
+        let requests = Arc::new(AtomicUsize::new(0));
+        let count = requests.clone();
+        let app = Router::new().route(
+            "/proxy/v1/",
+            post(move || async move {
+                count.fetch_add(1, Ordering::Relaxed);
+                let (kind, data) = if transport == Transport::Sse {
+                    (
+                        "application/json",
+                        json!({"model":"alias","choices":[{
+                            "message":{"content":"OK"},"finish_reason":"stop"
+                        }]})
+                        .to_string(),
+                    )
+                } else {
+                    (
+                        "text/event-stream",
+                        frame("alias", "OK", Some("stop")) + "data: [DONE]\n\n",
+                    )
+                };
+                ([("Content-Type", kind)], data)
+            }),
+        );
+        let model = custom(transport, serve(app).await).await;
+        assert!(model.probe(None).await.is_err());
+        assert!(model
+            .chat("test", |_| panic!("unexpected output"))
+            .await
+            .is_err());
+        assert_eq!(requests.load(Ordering::Relaxed), 2);
+    }
+}
+
+#[tokio::test]
+async fn explicit_sse_finishes_on_done_without_waiting_for_the_gateway_to_close() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/custom", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buffer = [0; 4096];
+        assert_ne!(socket.read(&mut buffer).await.unwrap(), 0);
+        let data = frame("alias", "ok", Some("stop")) + "data: [DONE]\n\n";
+        let headers = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/event-stream\r\n\r\n";
+        let reply = format!("{headers}{:x}\r\n{data}\r\n", data.len());
+        socket.write_all(reply.as_bytes()).await.unwrap();
+        std::future::pending::<()>().await;
+    });
+    let model = custom(Transport::Sse, url).await;
+    let result = tokio::time::timeout(Duration::from_secs(3), model.probe(None)).await;
+    server.abort();
+    result.unwrap().unwrap();
 }

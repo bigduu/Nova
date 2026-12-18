@@ -1,7 +1,7 @@
 //! Connection settings expose only endpoint metadata and API-key presence.
 //! No user-supplied commands, arbitrary environment names or provider errors.
 use crate::{
-    config::{self, Backend, Config},
+    config::{self, Backend, Config, Transport},
     provider::{self, ModelClient},
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -39,6 +39,15 @@ pub(super) async fn current() -> Result<Value> {
                 Err(_) => state["status"] = json!("unavailable"),
             }
         }
+        Backend::OnDevice { model } => {
+            state["kind"] = json!("on-device");
+            state["model"] = json!(model);
+            state["status"] = json!(if local_available(model).await {
+                "ready"
+            } else {
+                "unavailable"
+            });
+        }
         Backend::Local {} => {
             state["kind"] = json!("local");
             state["status"] = json!("ready");
@@ -49,12 +58,16 @@ pub(super) async fn current() -> Result<Value> {
             model,
             api_key_env,
             vision,
+            endpoint,
+            transport,
         } => {
             provider::completions_url(&base_url).map_err(|_| anyhow!("config"))?;
             state["kind"] = json!("openai-compatible");
             state["base_url"] = json!(base_url);
             state["model"] = json!(model);
             state["vision"] = json!(vision);
+            state["endpoint"] = json!(endpoint);
+            state["transport"] = json!(transport);
             if vision {
                 state["vision_model"] = json!(model);
             }
@@ -80,6 +93,10 @@ struct Input {
     #[serde(default)]
     vision: bool,
     #[serde(default)]
+    transport: Transport,
+    #[serde(default)]
+    endpoint: bool,
+    #[serde(default)]
     key: String,
     auth: Option<String>,
 }
@@ -100,12 +117,26 @@ impl Input {
                         model: (!self.model.is_empty()).then(|| self.model.clone()),
                     })
                 }
+                "on-device"
+                    if self.action == "save"
+                        && matches!(self.model.as_str(), "qwen" | "vlx" | "dexter") =>
+                {
+                    Ok(Backend::OnDevice {
+                        model: self.model.clone(),
+                    })
+                }
                 "local" => Ok(Backend::Local {}),
                 "acp" => cfg.acp().cloned().context("acp"),
                 _ => bail!("invalid"),
             };
         }
-        let url = self.base_url.trim().trim_end_matches('/');
+        ensure!(!self.endpoint || self.action != "list", "invalid");
+        let url = self.base_url.trim();
+        let url = if self.endpoint {
+            url
+        } else {
+            url.trim_end_matches('/')
+        };
         let model = self.model.trim();
         ensure!(
             url.len() <= 2048 && provider::completions_url(url).is_ok(),
@@ -130,13 +161,19 @@ impl Input {
             let Backend::OpenaiCompatible {
                 base_url,
                 api_key_env: Some(name),
+                endpoint,
                 ..
             } = &cfg.backend
             else {
                 bail!("credential")
             };
             ensure!(
-                base_url.trim_end_matches('/') == url
+                self.endpoint == *endpoint
+                    && (if *endpoint {
+                        base_url.as_str()
+                    } else {
+                        base_url.trim_end_matches('/')
+                    }) == url
                     && (name == "keychain") == (auth == "keychain"),
                 "credential"
             );
@@ -148,9 +185,17 @@ impl Input {
             base_url: url.into(),
             model: model.into(),
             vision: self.vision,
+            endpoint: self.endpoint,
+            transport: self.transport,
             api_key_env,
         })
     }
+}
+
+async fn local_available(id: String) -> bool {
+    tokio::task::spawn_blocking(move || crate::models::ready(&id).is_ok())
+        .await
+        .unwrap_or(false)
 }
 
 pub(super) async fn apply(input: Value) -> Result<Value> {
@@ -161,6 +206,9 @@ pub(super) async fn apply(input: Value) -> Result<Value> {
     );
     let cfg = config::load().map_err(|_| anyhow!("config"))?;
     let mut backend = input.backend(&cfg)?;
+    if let Backend::OnDevice { model } = &backend {
+        ensure!(local_available(model.clone()).await, "local_unavailable");
+    }
     let supplied = (!input.key.is_empty()).then_some(input.key);
     if matches!(&backend, Backend::Bamboo { model: Some(_) }) && input.action == "save" {
         ModelClient::from_backend(backend.clone(), 9562, None)
@@ -184,11 +232,12 @@ pub(super) async fn apply(input: Value) -> Result<Value> {
     if let Backend::OpenaiCompatible {
         base_url,
         api_key_env,
+        endpoint,
         ..
     } = &mut backend
     {
         if key.is_none() {
-            key = config::secret(api_key_env.as_deref(), base_url)
+            key = config::secret(api_key_env.as_deref(), base_url, *endpoint)
                 .map_err(|_| anyhow!("credential"))?;
         }
         // The probe resolves an existing credential or uses a transient API
@@ -228,6 +277,23 @@ mod tests {
     };
 
     #[test]
+    fn local_selection_is_limited_to_installed_model_types_and_never_lists_remotes() {
+        for (id, action, ok) in [
+            ("qwen", "save", true),
+            ("dexter", "save", true),
+            ("vlx", "save", true),
+            ("qwen", "list", false),
+            ("whisper", "save", false),
+            ("../path", "save", false),
+        ] {
+            let input: Input =
+                serde_json::from_value(json!({"action":action,"kind":"on-device","model":id}))
+                    .unwrap();
+            assert_eq!(input.backend(&Config::default()).is_ok(), ok);
+        }
+    }
+
+    #[test]
     fn no_new_commands_or_credential_destinations() {
         let cfg = Config::default();
         assert!(serde_json::from_value::<Input>(
@@ -242,6 +308,8 @@ mod tests {
                 base_url: "https://example.org/v1/".into(),
                 model: "id".into(),
                 api_key_env: Some(name.into()),
+                transport: Transport::Auto,
+                endpoint: false,
                 vision: false,
             };
             let auth = if name == "keychain" {

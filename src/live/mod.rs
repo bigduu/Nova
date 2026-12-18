@@ -4,11 +4,13 @@ mod desktop;
 mod history;
 mod plan;
 mod planning;
+mod preview;
 mod routines;
 mod semantic;
 mod stream;
 mod target;
 use plan::{Controls, Plan};
+pub(crate) use preview::local_preview;
 use target::Target;
 #[cfg(test)]
 mod tests;
@@ -342,6 +344,42 @@ async fn text_target(
 impl Options {
     pub(crate) fn executing_window(&self) -> bool {
         self.window.is_some() && self.execute
+    }
+
+    fn configure_backend(&mut self, backend: Backend) -> Result<()> {
+        ensure!(
+            self.port.is_none() || matches!(backend, Backend::Bamboo { .. }) || self.shared,
+            "--port is specific to Bamboo"
+        );
+        if matches!(
+            backend,
+            Backend::OnDevice { .. } | Backend::Local {} | Backend::Acp { .. }
+        ) {
+            ensure!(
+                self.window.is_some() && self.model.is_none() && !self.shared,
+                "use a local window action, --search, or nova acp for this backend"
+            );
+            // Even with --stream or --match, disable speculative provider
+            // discovery and shared MiniLM before any window or model work.
+            self.local_only = true;
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if let Backend::OnDevice { model } = backend {
+                if !self.execute
+                    && !self.local_match
+                    && !self.ocr
+                    && !self.stream
+                    && self.expect.is_none()
+                {
+                    self.local_model.get_or_insert(model);
+                    return Ok(());
+                }
+            }
+            ensure!(
+                !self.vision,
+                "--vision requires a vision provider or an on-device preview"
+            );
+        }
+        Ok(())
     }
 
     fn shared_port(&self) -> Result<Option<u16>> {
@@ -975,21 +1013,7 @@ pub(crate) async fn panel(
 
 pub async fn run(mut options: Options) -> Result<()> {
     if !options.local_only && !options.search {
-        let backend = config::load()?.backend;
-        ensure!(
-            options.port.is_none() || matches!(backend, Backend::Bamboo { .. }) || options.shared,
-            "--port is specific to Bamboo"
-        );
-        if matches!(backend, Backend::Local {} | Backend::Acp { .. }) {
-            ensure!(
-                options.window.is_some()
-                    && !options.vision
-                    && options.model.is_none()
-                    && !options.shared,
-                "use a local window action, --search, or nova acp for this backend"
-            );
-            options.local_only = true;
-        }
+        options.configure_backend(config::load()?.backend)?;
     }
     ensure!(
         !options.goal.trim().is_empty() && options.goal.len() <= 8192,

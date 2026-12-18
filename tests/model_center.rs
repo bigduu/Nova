@@ -66,11 +66,45 @@ async fn settings_is_local_authenticated_and_persists_the_selected_model() {
     assert_eq!(saved["model"], "fixture");
     assert_eq!(saved["status"], "configured");
     assert_eq!(saved["vision"], false);
+    assert_eq!(saved["transport"], "auto");
+    assert_eq!(saved["endpoint"], false);
+    let custom = json!({"action":"save","kind":"openai-compatible","base_url":"http://127.0.0.1:1234/fixture/","model":"fixture","endpoint":true,"transport":"sse"});
+    let result = value(
+        request("/api/connection", custom.clone())
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(result["endpoint"], true);
+    assert_eq!(result["base_url"], custom["base_url"]);
+    assert_eq!(result["transport"], "sse");
+    let mut list = custom;
+    list["action"] = json!("list");
+    for bad in [
+        list,
+        json!({"kind":"on-device","action":"save","model":"qwen"}),
+        json!({"kind":"on-device","action":"list","model":"vlx"}),
+    ] {
+        assert_eq!(
+            request("/api/connection", bad)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        value(request("/api/current", json!({})).send().await.unwrap()).await,
+        result
+    );
     let file = std::fs::read_to_string(&cfg).unwrap();
     assert!(file.contains("[semantic]") && file.contains("fixture"));
     let catalog = value(request("/api/catalog", json!({})).send().await.unwrap()).await;
     let rows = catalog["models"].as_array().unwrap();
     assert!(rows.iter().any(|m| m["id"] == "whisper"));
     assert!(rows.iter().all(|m| m["status"] == "absent"));
+    assert!(rows.iter().all(|m| m["selectable"] == false));
     child.kill().await.unwrap();
 }

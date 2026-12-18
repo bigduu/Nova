@@ -4,7 +4,7 @@ mod bamboo;
 mod stream;
 pub(crate) use bamboo::Setup;
 
-use crate::config::{self, Backend};
+use crate::config::{self, Backend, Transport};
 use anyhow::{bail, ensure, Context, Result};
 use reqwest::{
     header::{HeaderValue, AUTHORIZATION},
@@ -30,6 +30,8 @@ enum Provider {
     Compatible {
         base_url: String,
         api_key_env: Option<String>,
+        endpoint: bool,
+        transport: Transport,
         vision: bool,
     },
 }
@@ -95,12 +97,12 @@ fn client() -> Result<Client> {
         .build()?)
 }
 
-pub(crate) fn completions_url(base: &str) -> Result<Url> {
+fn provider_url(base: &str) -> Result<Url> {
     ensure!(
         !base.contains(['\\', '@']) && !base.chars().any(|c| c.is_whitespace() || c.is_control()),
         "invalid provider base_url"
     );
-    let mut url = Url::parse(base).context("invalid provider base_url")?;
+    let url = Url::parse(base).context("invalid provider base_url")?;
     let loopback = url.host_str().is_some_and(|name| {
         matches!(name, "localhost" | "[::1]")
             || name
@@ -117,6 +119,11 @@ pub(crate) fn completions_url(base: &str) -> Result<Url> {
             && url.fragment().is_none(),
         "use an HTTPS or loopback HTTP base_url without credentials, query or fragment"
     );
+    Ok(url)
+}
+
+pub(crate) fn completions_url(base: &str) -> Result<Url> {
+    let mut url = provider_url(base)?;
     url.path_segments_mut()
         .map_err(|_| anyhow::anyhow!("invalid provider base_url"))?
         .pop_if_empty()
@@ -233,6 +240,8 @@ impl ModelClient {
                 base_url,
                 model,
                 api_key_env,
+                endpoint,
+                transport,
                 vision,
             } => {
                 ensure!(
@@ -243,16 +252,24 @@ impl ModelClient {
                 );
                 Ok(Self {
                     client: client()?,
-                    endpoint: completions_url(&base_url)?,
+                    endpoint: if endpoint {
+                        provider_url(&base_url)?
+                    } else {
+                        completions_url(&base_url)?
+                    },
                     provider: Provider::Compatible {
                         base_url,
                         api_key_env,
+                        endpoint,
+                        transport,
                         vision,
                     },
                     model,
                 })
             }
-            Backend::Local {} => bail!("local mode has no model provider"),
+            Backend::Local {} | Backend::OnDevice { .. } => {
+                bail!("local mode has no HTTP model provider")
+            }
             Backend::Acp { .. } => bail!("ACP sessions cannot be used for HTTP model requests"),
         }
     }
@@ -296,12 +313,19 @@ impl ModelClient {
         matches!(self.provider, Provider::Bamboo { .. }) && deepseek_flash(self.model_id(image))
     }
 
+    fn transport(&self) -> Transport {
+        match self.provider {
+            Provider::Bamboo { .. } => Transport::Auto,
+            Provider::Compatible { transport, .. } => transport,
+        }
+    }
+
     fn chat_request(
         &self,
         instructions: &str,
         content: Value,
         vision: bool,
-        stream: bool,
+        prefer_stream: bool,
     ) -> Result<RequestBuilder> {
         if vision {
             self.require_vision()?;
@@ -310,6 +334,11 @@ impl ModelClient {
             content.is_string() || vision,
             "text-only requests cannot contain image parts"
         );
+        let stream = match self.transport() {
+            Transport::Auto => prefer_stream,
+            Transport::Sse => true,
+            Transport::Json => false,
+        };
         let mut body = json!({
             "model":self.model_id(vision), "stream":stream,
             "messages":[
@@ -324,14 +353,25 @@ impl ModelClient {
             body["reasoning_effort"] = json!("none");
         }
         let mut request = self.client.post(self.endpoint.clone());
+        if self.transport() != Transport::Auto {
+            request = request.header(
+                reqwest::header::ACCEPT,
+                if stream {
+                    "text/event-stream"
+                } else {
+                    "application/json"
+                },
+            );
+        }
         // Planner setup may be speculative. Read credentials only for real requests.
         if let Provider::Compatible {
             base_url,
             api_key_env,
+            endpoint,
             ..
         } = &self.provider
         {
-            if let Some(key) = config::secret(api_key_env.as_deref(), base_url)? {
+            if let Some(key) = config::secret(api_key_env.as_deref(), base_url, *endpoint)? {
                 request = request.header(AUTHORIZATION, bearer(&key)?);
             }
         }
@@ -357,9 +397,8 @@ impl ModelClient {
             );
             request = request.header(AUTHORIZATION, bearer(key)?);
         }
-        let response: stream::Envelope = read_json(send(request).await?, 64 * 1024).await?;
-        let text = response.buffered(self.response_model(false))?.content;
-        ensure!(text.is_some_and(|s| !s.trim().is_empty()), "missing reply");
+        self.read_reply(request, false, stream::Sink::Complete)
+            .await?;
         Ok(())
     }
 
@@ -371,7 +410,9 @@ impl ModelClient {
     ) -> Result<T> {
         let started = Instant::now();
         let request = self.chat_request(instructions, content, vision, false)?;
-        let result: stream::Envelope = read_json(send(request).await?, 64 * 1024).await?;
+        let raw = self
+            .read_reply(request, vision, stream::Sink::Complete)
+            .await?;
         eprintln!(
             "{} model round trip {} ms (requested reasoning_effort={}).",
             self.name(),
@@ -382,10 +423,6 @@ impl ModelClient {
                 "default"
             }
         );
-        let raw = result
-            .buffered(self.response_model(vision))?
-            .content
-            .context("missing decision")?;
         serde_json::from_str(&raw).map_err(|_| anyhow::anyhow!("invalid model decision"))
     }
 }

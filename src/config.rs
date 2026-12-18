@@ -17,6 +17,15 @@ pub(crate) struct Config {
     pub desktop: Desktop,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Transport {
+    #[default]
+    Auto,
+    Sse,
+    Json,
+}
+
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum Backend {
@@ -30,6 +39,13 @@ pub(crate) enum Backend {
         api_key_env: Option<String>,
         #[serde(default)]
         vision: bool,
+        #[serde(default)]
+        endpoint: bool,
+        #[serde(default)]
+        transport: Transport,
+    },
+    OnDevice {
+        model: String,
     },
     Acp {
         command: String,
@@ -98,6 +114,12 @@ fn parse(text: &str) -> Result<Config> {
     let cfg: Config = toml::from_str(text).map_err(|_| {
         anyhow::anyhow!("invalid Nova config.toml (check backend type and options)")
     })?;
+    if let Backend::OnDevice { model } = &cfg.backend {
+        ensure!(
+            matches!(model.as_str(), "qwen" | "vlx" | "dexter"),
+            "unknown on-device model"
+        );
+    }
     if let Backend::OpenaiCompatible {
         api_key_env: Some(name),
         ..
@@ -206,11 +228,11 @@ impl Settings {
         Ok(cfg)
     }
 
-    fn env_secret(&self, name: &str, url: &str) -> Result<String> {
+    fn env_secret(&self, name: &str, url: &str, endpoint: bool) -> Result<String> {
         ensure!(
             matches!(self.config.as_ref().map(|c| &c.backend),
-            Some(Backend::OpenaiCompatible { base_url, api_key_env: Some(bound), .. })
-            if bound == name && base_url.trim_end_matches('/') == url.trim_end_matches('/')),
+            Some(Backend::OpenaiCompatible { base_url, endpoint: custom, api_key_env: Some(bound), .. })
+            if bound == name && *custom == endpoint && credential_id(base_url,endpoint) == credential_id(url,endpoint)),
             "credential does not match the original endpoint"
         );
         self.token
@@ -219,12 +241,22 @@ impl Settings {
     }
 }
 
-pub(crate) fn secret(env: Option<&str>, base_url: &str) -> Result<Option<String>> {
+// Preserve legacy keychain accounts. A full POST URL is a different
+// authorization scope even if it has the same spelling as an API base.
+fn credential_id(url: &str, endpoint: bool) -> String {
+    if endpoint {
+        format!("POST {url}")
+    } else {
+        url.trim_end_matches('/').into()
+    }
+}
+
+pub(crate) fn secret(env: Option<&str>, base_url: &str, endpoint: bool) -> Result<Option<String>> {
     let Some(name) = env else { return Ok(None) };
     let token = if name == "keychain" {
-        os_secret(base_url.trim_end_matches('/'))?
+        os_secret(&credential_id(base_url, endpoint))?
     } else {
-        settings()?.env_secret(name, base_url)?
+        settings()?.env_secret(name, base_url, endpoint)?
     };
     ensure!(
         !token.is_empty() && token.len() <= 8192 && token.bytes().all(|b| b.is_ascii_graphic()),
@@ -278,6 +310,10 @@ fn write_config(
                 table["model"] = value(id);
             }
         }
+        Backend::OnDevice { model } => {
+            table["type"] = value("on-device");
+            table["model"] = value(model);
+        }
         Backend::Local {} => table["type"] = value("local"),
         Backend::Acp { .. } => ensure!(cfg.acp() == Some(backend), "acp"),
         Backend::OpenaiCompatible {
@@ -285,7 +321,19 @@ fn write_config(
             model,
             api_key_env,
             vision,
+            transport,
+            endpoint,
         } => {
+            if *endpoint {
+                table["endpoint"] = value(true);
+            }
+            if *transport != Transport::Auto {
+                table["transport"] = value(match transport {
+                    Transport::Sse => "sse",
+                    Transport::Json => "json",
+                    Transport::Auto => unreachable!(),
+                });
+            }
             table["type"] = value("openai-compatible");
             table["base_url"] = value(base_url);
             table["model"] = value(model);
@@ -311,13 +359,14 @@ fn write_config(
         let Backend::OpenaiCompatible {
             base_url,
             api_key_env: Some(auth),
+            endpoint,
             ..
         } = backend
         else {
             anyhow::bail!("credential");
         };
         ensure!(auth == "keychain", "credential");
-        store_secret(base_url.trim_end_matches('/'), key).context("credential")?;
+        store_secret(&credential_id(base_url, *endpoint), key).context("credential")?;
     }
     tmp.persist(path).map_err(|_| anyhow::anyhow!("save"))?;
     Ok(())
@@ -455,6 +504,8 @@ mod tests {
             model: "assign/me".into(),
             api_key_env: None,
             vision: true,
+            endpoint: true,
+            transport: Transport::Sse,
         };
         write_config(&path, true, &first, &compatible, None).unwrap();
         let second = settings.current().unwrap();
@@ -463,7 +514,13 @@ mod tests {
         assert!(std::fs::read_to_string(&path)
             .unwrap()
             .contains("# retained"));
-        write_config(&path, true, &second, &first.backend, None).unwrap();
+        let local = Backend::OnDevice {
+            model: "qwen".into(),
+        };
+        write_config(&path, true, &second, &local, None).unwrap();
+        let third = settings.current().unwrap();
+        assert!(third.backend == local && third.acp() == Some(&first.backend));
+        write_config(&path, true, &third, &first.backend, None).unwrap();
         assert!(settings.current().unwrap().backend == first.backend);
         std::fs::write(&path, text.replace("example", "changed")).unwrap();
         assert!(settings.current().is_err());
@@ -479,15 +536,22 @@ mod tests {
         };
         assert_eq!(
             settings
-                .env_secret("NOVA_API_KEY", "https://example.com/v1")
+                .env_secret("NOVA_API_KEY", "https://example.com/v1", false)
                 .unwrap(),
             "fixture"
         );
         assert!(settings
-            .env_secret("OTHER_KEY", "https://example.com/v1")
+            .env_secret("NOVA_API_KEY", "https://example.com/v1", true)
+            .is_err());
+        assert_ne!(
+            credential_id("https://example.com/foo/", true),
+            credential_id("https://example.com/foo", true)
+        );
+        assert!(settings
+            .env_secret("OTHER_KEY", "https://example.com/v1", false)
             .is_err());
         assert!(settings
-            .env_secret("NOVA_API_KEY", "https://example.net/v1")
+            .env_secret("NOVA_API_KEY", "https://example.net/v1", false)
             .is_err());
     }
 }

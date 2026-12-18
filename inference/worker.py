@@ -15,7 +15,13 @@ def _nova_main():
 
     from PIL import Image
 
-    name, directory = sys.argv[1:]
+    name, directory, *options = sys.argv[1:]
+    live = options == ["--live"]
+    output = sys.stdout
+
+    def emit(event):
+        print(json.dumps(event, allow_nan=False, ensure_ascii=False), file=output, flush=True)
+
     device = "mps" if name == "vlx" else "mlx"
     model = None
     limit = 32 * 1024 * 1024
@@ -33,8 +39,26 @@ def _nova_main():
                 raise ValueError("image exceeds 20 megapixels")
             return image.convert("RGB")
 
-    def predict(request):
+    def ensure_loaded():
         nonlocal model
+        if model is None:
+            start = time.perf_counter()
+            if live and name == "qwen":
+                model = load(Path(directory), device,
+                             progress=lambda n, total: emit({"layer": n, "total": total}))
+            else:
+                model = load(Path(directory), device)
+            return round((time.perf_counter() - start) * 1000, 2)
+
+    def predict(request):
+        if live and name == "qwen" and "chat" in request:
+            goal = request["chat"]
+            if not isinstance(goal, str) or not goal.strip() or len(goal) > 8192:
+                raise ValueError("invalid chat prompt")
+            ensure_loaded()
+            model(None, goal, on_text=lambda chunk: emit({"delta": chunk}))
+            return {"done": True}
+
         instruction = request.get("instruction")
         if not isinstance(instruction, str) or not instruction.strip() or len(instruction) > 2048:
             raise ValueError("expected a short instruction")
@@ -61,11 +85,7 @@ def _nova_main():
         def ms(start):
             return round((time.perf_counter() - start) * 1000, 2)
 
-        load_ms = None
-        if model is None:
-            start = time.perf_counter()
-            model = load(Path(directory), device)
-            load_ms = ms(start)
+        load_ms = ensure_loaded()
         samples = []
         outputs = []
         for _ in range(count):
@@ -93,9 +113,12 @@ def _nova_main():
         try:
             with contextlib.redirect_stdout(sys.stderr):
                 response = predict(json.loads(line))
-            print(json.dumps(response, allow_nan=False, ensure_ascii=False), flush=True)
+            emit(response)
         except Exception as exc:
-            print(json.dumps({"error": f"{type(exc).__name__}: {exc}"}), flush=True)
+            if live:
+                emit({"error": type(exc).__name__})
+                return
+            emit({"error": f"{type(exc).__name__}: {exc}"})
             raise
 
 

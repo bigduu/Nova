@@ -211,8 +211,39 @@ impl Ui {
     }
 }
 
+#[derive(Debug)]
+struct LocalInference;
+impl std::fmt::Display for LocalInference {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("local model unavailable")
+    }
+}
+
+fn local_preview_request(model: &str, goal: &str) -> bool {
+    // Dedicated vision models are read-only. Qwen only receives an image
+    // for explicit localization, never for an ordinary conversation.
+    let goal = goal.trim_start().to_ascii_lowercase();
+    model != "qwen"
+        || [
+            "定位",
+            "请定位",
+            "帮我定位",
+            "locate ",
+            "find on screen ",
+            "find on screen:",
+        ]
+        .iter()
+        .any(|s| goal.starts_with(s))
+}
+
 fn failure_message(target: Option<Foreground>, goal: &str, error: &anyhow::Error) -> &'static str {
     use crate::provider::Setup;
+    if error.is::<LocalInference>() {
+        return tr(
+            "Local inference failed. Check the model drive and runtime in Models & Connections.",
+            "本地推理失败。请在「模型与连接」检查模型磁盘和推理环境。",
+        );
+    }
     if let Some(setup) = error.downcast_ref::<Setup>() {
         return match setup {
             Setup::Connection => tr(
@@ -286,7 +317,28 @@ impl Turn {
         ensure!(!goal.is_empty() && goal.len() <= 8192, "invalid task");
         let backend = config::load()?.backend;
         let update = |text| self.progress(text);
-        let local = matches!(backend, Backend::Local {});
+        let local = matches!(backend, Backend::Local {} | Backend::OnDevice { .. });
+        if let Backend::OnDevice { model } = &backend {
+            if local_preview_request(model, goal) {
+                let Some(target) = target else {
+                    return Ok(tr(
+                        "Switch to the app first, then ask again.",
+                        "请先切到要查看的应用，再试一次。",
+                    )
+                    .into());
+                };
+                self.progress(tr("Checking this window locally…", "正在本机分析当前窗口…"));
+                return live::local_preview(
+                    target.pid,
+                    target.id,
+                    goal,
+                    model,
+                    self.cancel.clone(),
+                )
+                .await
+                .context(LocalInference);
+            }
+        }
         if let Backend::Acp { command, args } = backend {
             return acp::run(&command, &args, goal, update).await;
         }
@@ -295,6 +347,22 @@ impl Turn {
         }
         if let Some(request) = browser::direct_search(goal) {
             return self.search(Some(request)).await;
+        }
+        if matches!(&backend, Backend::OnDevice { .. }) && !live::direct_request(goal) {
+            self.progress(tr(
+                "Running Qwen locally. The first load may take a while…",
+                "正在本机运行 Qwen，首次加载可能需要一些时间…",
+            ));
+            use crate::models::ChatUpdate;
+            return crate::models::chat(goal, |event| match event {
+                ChatUpdate::Layer(n, count) => self.progress(format!(
+                    "{} {n}/{count}…",
+                    tr("Loading Qwen locally · layer", "正在本机加载 Qwen · 模型层")
+                )),
+                ChatUpdate::Answer(answer) => update(answer),
+            })
+            .await
+            .context(LocalInference);
         }
         if !local && !live::direct_request(goal) {
             let model = ModelClient::from_backend(backend, 9562, None).await?;
@@ -332,6 +400,28 @@ impl Turn {
             self,
         )
         .await
+    }
+}
+
+#[test]
+fn local_chat_only_captures_for_explicit_localization() {
+    assert!(local_preview_request("dexter", "Find search"));
+    assert!(local_preview_request("vlx", "Did it finish?"));
+    for task in [
+        "定位输入框",
+        "请定位设置",
+        "Locate the button",
+        "Find on screen: OK",
+    ] {
+        assert!(local_preview_request("qwen", task));
+    }
+    for task in [
+        "Find a solution",
+        "Explain screen capture",
+        "你好",
+        "点击取消",
+    ] {
+        assert!(!local_preview_request("qwen", task));
     }
 }
 

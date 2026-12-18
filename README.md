@@ -46,15 +46,28 @@ Treat the whole URL as private.
   the provider's model list. Local Ollama and LM Studio presets are available.
   Use HTTPS outside loopback. New keys go into the OS credential store. Enable
   image sharing separately. **Test connection** sends a short text request.
+  Choose a base URL to append `/chat/completions`, or a full POST URL to use
+  an exact path. The latter requires entering the model ID. **SSE** streams
+  OpenAI Chat Completions events through `[DONE]`. **JSON** requests a single
+  response. **Auto** keeps the existing behavior (streaming chat, JSON probes
+  and decisions). Nova does not retry a request using another response mode.
 - **Local models** includes download, resume, cancel and SHA-256 verification.
   Installed means the expected files and sizes are present. Click **Verify** for
   a full hash check. The default directory is `~/.nova/models`. To use another
   existing directory, set `NOVA_MODELS_DIR` to its absolute path before launch.
   If a linked drive is offline, Nova stops instead of using the internal drive.
 
-Downloads are independent of the chat connection. Whisper serves local speech
-on supported builds. Dexter, VLX and Qwen are for local visual previews on Apple
-silicon. Run `inference/setup-macos.sh` once for the optional Python runtimes.
+On Apple silicon run `inference/setup-macos.sh` once, then click **Use** on an
+installed model. The next Live request runs locally without Bamboo. **Qwen**
+answers text questions. Start with “Locate” for a local window preview.
+**Dexter** locates controls and **VLX** checks a goal against the foreground
+window. These previews do not click. Whisper handles voice automatically on
+supported builds. The first request reads weights from disk. Nova keeps one
+worker warm for up to ten idle minutes. Selecting a model requires a separate
+action after download. For manual configuration set `type = "on-device"` and
+`model = "qwen"`, `"dexter"` or `"vlx"` under `[backend]`. Local models do not provide
+tool planning for `nova agent`.
+
 Use `nova models list`, `nova models pull dexter`, `nova models verify dexter`
 or `nova models infer dexter --image screenshot.png "Find Search"`.
 
@@ -117,6 +130,8 @@ base_url = "http://127.0.0.1:3425/v1"
 model = "your-model-id"
 api_key_env = "NOVA_API_KEY"
 vision = false
+transport = "auto"  # auto, sse, json
+endpoint = false    # true for a full POST URL
 
 [desktop]
 floating_ball = true

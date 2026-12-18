@@ -72,7 +72,8 @@ function localize() {
 }
 const errors = () => ({
   invalid:t("请检查接口地址和模型 ID。远端地址必须使用 HTTPS。","Check the model ID and base URL. Remote endpoints require HTTPS."),
-  connection:t("连接失败，请检查服务、模型 ID 和密钥。","Connection failed. Check the service, model ID and key."),
+  connection:t("连接失败，请检查接口地址、响应方式、模型 ID 和密钥。","Connection failed. Check the URL, response format, model ID and key."),
+  local_unavailable:t("模型不可用，请检查外置磁盘和本地推理环境。","Model unavailable. Check the storage drive and local inference runtime."),
   credential:t("密钥不可用，请重新填写并检查系统凭据权限。","Enter a valid key and check credential store access."),
   config:t("无法读取 Nova 配置，请检查 config.toml。","Cannot read Nova settings. Check config.toml."),
   save:t("保存失败，请检查配置文件权限。","Could not save. Check file permissions."),
@@ -139,10 +140,13 @@ async function bambooOptions(){
 function showState() {
   const c=current;
   const names={bamboo:"Bamboo",local:t("仅本机指令","Local commands"),acp:"ACP","openai-compatible":t("自定义接口","Custom API")};
-  $("active").textContent=names[c.kind];
+  const offline=c.kind==="on-device";
+  const custom=c.kind==="openai-compatible";
+  $("active").textContent=offline?meta(c.model)[0]:custom?"HTTP · "+({auto:t("自动","Auto"),sse:t("SSE 流式","SSE stream"),json:"JSON"}[c.transport]):names[c.kind];
   $("state").className="badge "+c.status;
   $("state").textContent=c.status==="ready"?(c.kind==="local"?t("本机","Local"):t("已连接","Connected")):c.status==="unavailable"?t("未连接","Offline"):t("已配置","Configured");
-  $("probe").hidden=["acp","local"].includes(c.kind);
+  if(offline)$("state").textContent=c.status==="ready"?t("本地已启用","Local · Enabled"):t("不可用","Unavailable");
+  $("probe").hidden=offline || ["acp","local"].includes(c.kind);
   $("routes").replaceChildren();
   function route(symbol,title,text) {
     const row=el("div","route"),name=el("span");
@@ -152,17 +156,27 @@ function showState() {
     row.append(name,value);
     $("routes").append(row);
   }
-  if(c.kind==="local") route("pulse",t("无需模型","No model"),t("支持明确的浏览器指令和控件点击","Direct browser commands and named controls"));
+  if(offline){
+    route(c.model==="qwen"?"chat":"eye",t("用途","Mode"),meta(c.model)[1]);
+    route("pulse",t("使用提示","Tip"),c.status==="ready"?deviceHint(c.model):errors().local_unavailable);
+  }
+  else if(c.kind==="local") route("pulse",t("无需模型","No model"),t("支持明确的浏览器指令和控件点击","Direct browser commands and named controls"));
   else if(c.kind==="acp") route("pulse",t("代理","Agent"),t("使用本机已配置的 ACP 代理","Uses the locally configured ACP agent"));
-  else if(c.status==="unavailable") route("pulse","Bamboo",t("请启动服务，然后刷新连接。","Start the service and refresh."));
+  else if(!custom && c.status==="unavailable") route("pulse","Bamboo",t("请启动服务，然后刷新连接。","Start the service and refresh."));
   else {
     route("chat",t("对话模型","Chat model"),c.model);
     route("eye",t("视觉模型","Vision model"),c.vision_model || t("未启用","Disabled"));
   }
 }
-function cleanUrl(url){return url.trim().replace(/\/+$/,"")}
+function endpoint(){return $("address").value==="endpoint"}
+function cleanUrl(url){return endpoint()?url.trim():url.trim().replace(/\/+$/,"")}
+function updateAddress(){
+  $("load").hidden=$("presets").hidden=endpoint();
+  $("url").placeholder=endpoint()?"https://api.example.com/v1/chat/completions":"https://api.example.com/v1";
+  $("path-note").textContent=endpoint()?t("直接 POST 到此地址，使用 OpenAI 对话格式。","POST OpenAI chat requests directly to this URL."):t("自动追加 /chat/completions，读取列表用 /models。","Adds /chat/completions for requests and /models for discovery.");
+}
 function reuse() {
-  return current.kind==="openai-compatible" && cleanUrl($("url").value)===cleanUrl(current.base_url) ? current.auth : "none";
+  return current.kind==="openai-compatible" && current.endpoint===endpoint() && cleanUrl($("url").value)===cleanUrl(current.base_url) ? current.auth : "none";
 }
 function edits() {
   $("feedback").hidden=true;
@@ -177,15 +191,40 @@ function authHint() {
   $("key").placeholder=stored?t("留空沿用现有密钥","Leave blank to reuse key"):t("可选","Optional");
   $("auth").textContent=t("新密钥仅保存到系统凭据库。切换地址会清空输入的密钥。","New keys are saved in the OS credential store. Changing the URL clears the input.");
 }
+function deviceHint(id) {
+  if(id==="qwen")return t("直接提问，或输入「定位搜索框」在本机查看当前窗口。","Ask a question or type “Locate the search field” to inspect the window locally.");
+  if(id==="vlx")return t("输入任务目标，检查当前窗口是否已完成。仅预览。","Describe a goal to check in the current window. Preview only.");
+  return t("输入控件名称，在当前窗口定位。仅预览，不会点击。","Name a control to locate it in the current window. Preview only.");
+}
+function deviceNote(){
+  const id=$("device-model").value;
+  $("preset").replaceChildren(el("p","intro",id?deviceHint(id):info.preview?
+    t("请先下载本地模型并安装 Nova 推理环境。","Install a local model and the Nova inference runtime first."):
+    t("本地推理需要 Apple 芯片 Mac。也可以连接本机 HTTP 服务。","Local inference requires Apple silicon. You can also connect a local HTTP server.")));
+}
 function selectKind() {
   const kind=$("kind").value;
   const custom=kind==="openai-compatible";
+  $("local-choice").hidden=kind!=="on-device";
+  const device=$("device-model");
+  if(kind==="on-device"){
+    device.replaceChildren();
+    for(const m of inventory?.models||[]) if(m.selectable)device.add(new Option(meta(m.id).join(" · "),m.id));
+    device.disabled=!device.length;
+    if(device.disabled)device.add(new Option(t("没有可用模型","No available models"),""));
+    else if([...device.options].some(o=>o.value===current.model) && current.kind===kind)device.value=current.model;
+    else if([...device.options].some(o=>o.value==="qwen"))device.value="qwen";
+  }
+  $("save").disabled=kind==="on-device" && !device.value;
   $("bamboo-choice").hidden=kind!=="bamboo";
   if(kind==="bamboo")bambooOptions();
   $("custom").hidden=!custom;
   $("preset").hidden=custom;
   $("test").hidden=!custom && kind!=="bamboo";
   $("url").required=$("model").required=custom;
+  $("address").value=custom && current.kind===kind && current.endpoint?"endpoint":"base";
+  $("transport").value=custom && current.kind===kind?current.transport:"auto";
+  updateAddress();
   $("url").value=custom && current.kind===kind?current.base_url:"";
   edits();
   if(custom && current.kind===kind) {
@@ -197,13 +236,15 @@ function selectKind() {
     local:t("只执行本机支持的指令。切换后将无法使用模型问答。","Use local commands only. Model chat will be unavailable."),
     acp:t("恢复配置文件中已有的 ACP 代理。","Restore the ACP agent saved in your configuration."),
   };
-  $("preset").replaceChildren(el("p","intro",copy[kind]||""));
+  if(kind==="on-device") deviceNote();
+  else $("preset").replaceChildren(el("p","intro",copy[kind]||""));
 }
 function input(action) {
   const kind=$("kind").value;
+  if(kind==="on-device")return {action,kind,model:$("device-model").value};
   if(kind==="bamboo")return {action,kind,model:$("bamboo-model").value};
   if(kind!=="openai-compatible") return {action,kind};
-  return {action,kind,base_url:cleanUrl($("url").value),key:$("key").value,auth:reuse(),vision:$("vision").checked,model:$("model").value.trim()};
+  return {action,kind,endpoint:endpoint(),transport:$("transport").value,base_url:cleanUrl($("url").value),key:$("key").value,auth:reuse(),vision:$("vision").checked,model:$("model").value.trim()};
 }
 function feedback(text,bad=false) {
   $("feedback").hidden=false;
@@ -220,6 +261,7 @@ async function edit(action) {
     if(action==="save"){
       current=data;
       showState();
+      renderLibrary();
       $("settings").close();
       toast(t("连接已保存，下次提交指令时生效。","Saved. The next request will use this connection."));
     } else if(id===version && action==="list") {
@@ -243,7 +285,7 @@ function meta(id) {
     whisper:["Whisper Base",t("语音识别 · 多语言离线转写","Speech · Offline multilingual transcription")],
     dexter:["Dexter 1 · 0.8B",t("视觉定位 · 识别桌面操作目标","Vision · Locate desktop controls")],
     vlx:["VLX-Decide · 2B",t("视觉验证 · 判断操作是否完成","Vision · Check if a task is complete")],
-    qwen:["Qwen3.5 · 4B",t("视觉理解 · 从截图定位元素","Vision · Find elements in screenshots")],
+    qwen:["Qwen3.5 · 4B",t("本地问答 · 窗口元素定位","Local chat · Locate controls")],
   }[id];
 }
 function details(model) {
@@ -259,11 +301,28 @@ function details(model) {
       t("安装后，Nova 会在下次语音输入时自动加载。按 ⌘D 或右键点击小球开始。","Nova loads this model on the next voice input. Press ⌘D or right-click the orb."):
       t("此版本使用系统语音识别。此文件仅供支持本地 Whisper 的版本使用。","This build uses system speech recognition. This file requires a Whisper-enabled build.")));
   } else {
-    spec.append(el("p","intro",t("此文件用于 Apple 芯片 Mac 的本机视觉预览，需安装 Nova 推理环境。下载不会改变对话模型。","Local vision preview requires an Apple silicon Mac and the Nova inference runtime. Downloading does not change your chat model.")));
+    spec.append(el("p","intro",deviceHint(model.id)));
+    spec.append(el("p","hint",t("需要 Apple 芯片 Mac 和 Nova 推理环境。首次加载可能较慢。","Requires Apple silicon and the Nova runtime. First load may take a while.")));
     if(info.preview) item(t("预览示例（替换图片和指令）","Preview example (replace the image and instruction)"),"nova models infer "+model.id+" --image screenshot.png \""+
       (model.id==="vlx"?t("搜索完成了吗","Is the search complete?"):t("定位搜索框","Find the search field"))+"\"");
   }
   $("details").showModal();
+}
+let choosing=false;
+async function useDevice(model) {
+  if(choosing)return;
+  choosing=true;
+  $("change").disabled=$("refresh").disabled=true;
+  renderLibrary();
+  try{
+    current=await api("connection",{action:"save",kind:"on-device",model});
+    showState();
+    toast(t("已切换至 ","Switched to ")+meta(model)[0]+t("，下次输入时在本机加载。"," · Loads locally on next input."));
+  }catch(e){toast(errorText(e),true)}
+  finally{
+    $("change").disabled=$("refresh").disabled=choosing=false;
+    renderLibrary();
+  }
 }
 function renderLibrary() {
   if(!inventory)return;
@@ -318,7 +377,30 @@ function renderLibrary() {
         await readCatalog();
       }catch(e){toast(errorText(e),true);btn.disabled=false}
     };
-    row.append(identity,el("div","size",sizes(m.bytes)),status,btn);
+    const ops=el("div","ops");
+    ops.append(btn);
+    if(m.status==="installed" && !active){
+      const selected=current?.kind==="on-device" && current.model===m.id && m.selectable;
+      const auto=speech && info.local_speech;
+      if(!speech || auto){
+        btn.title=btn.ariaLabel;
+        label(btn,"","check");
+        btn.classList.add("compact");
+        if(auto || selected){
+          const enabled=el("span","enabled",auto?t("自动使用","Auto"):t("使用中","In use"));
+          ops.append(enabled);
+          row.classList.toggle("selected",selected);
+        }else{
+          const use=el("button","op use",m.selectable?t("使用","Use"):t("查看要求","Setup"));
+          use.ariaLabel=use.textContent+" "+name;
+          use.dataset.use=m.id;
+          use.disabled=choosing || !current || $("refresh").disabled;
+          use.onclick=()=>m.selectable?useDevice(m.id):details(m);
+          ops.append(use);
+        }
+      }
+    }
+    row.append(identity,el("div","size",sizes(m.bytes)),status,ops);
     nodes.push(row);
   }
   $("list").replaceChildren(...nodes);
@@ -344,11 +426,13 @@ async function readCatalog(){
 }
 async function refresh(){
   $("refresh").disabled=true;
+  renderLibrary();
   $("alert").hidden=true;
   try{
     readCatalog();
     current=await api("current");
     showState();
+    renderLibrary();
     $("change").disabled=$("probe").disabled=false;
   }catch(e){
     $("change").disabled=$("probe").disabled=true;
@@ -356,6 +440,7 @@ async function refresh(){
     $("alert").hidden=false;
   }finally{
     $("refresh").disabled=false;
+    renderLibrary();
   }
 }
 $("change").onclick=()=>{
@@ -365,6 +450,9 @@ $("change").onclick=()=>{
   $("settings").showModal();
 };
 $("kind").onchange=selectKind;
+$("device-model").onchange=deviceNote;
+$("address").onchange=()=>{updateAddress();edits()};
+$("transport").onchange=()=>{$("feedback").hidden=true};
 $("bamboo-model").onchange=()=>{$("feedback").hidden=true};
 $("url").oninput=edits;
 $("key").oninput=()=>{$("models").hidden=$("feedback").hidden=true};
@@ -387,7 +475,7 @@ $("probe").onclick=async()=>{
     const started=performance.now();
     const body={action:"test",kind:c.kind};
     if(c.pinned)body.model=c.pinned;
-    if(c.kind==="openai-compatible")Object.assign(body,{base_url:c.base_url,model:c.model,vision:c.vision,auth:c.auth});
+    if(c.kind==="openai-compatible")Object.assign(body,{base_url:c.base_url,endpoint:c.endpoint,transport:c.transport,model:c.model,vision:c.vision,auth:c.auth});
     const data=await api("connection",body);
     if(c===current){Object.assign(c,data,{status:"ready"});showState()}
     toast(t("连接成功","Connected")+" · "+Math.round(performance.now()-started)+" ms");
