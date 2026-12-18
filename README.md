@@ -44,6 +44,12 @@ With the default backend, type `Open Chrome` and press Enter. Confirm in the fie
 with ⌘Enter on macOS or Ctrl+Enter on Windows. Nova asks the system to open or
 focus Google Chrome locally, without calling a model.
 
+For `Open Chrome and search Bing for Hangzhou weather`, the configured chat model
+extracts the search terms from your request. Check the engine and terms before
+confirming. Nova then opens the search in your regular Chrome profile, where it
+may appear in browser history. If you omit the engine, Nova uses
+`NOVA_SEARCH_ENGINE` or the region default (Baidu in China, Google elsewhere).
+
 To interact with a window, switch to the app first, then open the field and try `Click Search`.
 Nova detects the active window and marks the proposed location with a virtual cursor.
 Approve each action with ⌘Enter on macOS or Ctrl+Enter on Windows. Nova rechecks the

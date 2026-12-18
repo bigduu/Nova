@@ -902,13 +902,21 @@ async fn search_query(options: &Options) -> Result<(SearchEngine, String)> {
             _ => bail!("unexpected action without a selected window"),
         }
     };
+    let engine = resolve_search(options.engine, named, &query)?;
+    Ok((engine, query))
+}
+
+pub(crate) fn resolve_search(
+    flag: Option<SearchEngine>,
+    named: Option<SearchEngine>,
+    query: &str,
+) -> Result<SearchEngine> {
     ensure!(
-        plan::valid_label(&query),
+        plan::valid_label(query),
         "invalid search query (expected 1–160 visible characters)"
     );
     let preference = std::env::var("NOVA_SEARCH_ENGINE").ok();
-    let engine = select_engine(options.engine, named, preference.as_deref())?;
-    Ok((engine, query))
+    select_engine(flag, named, preference.as_deref())
 }
 
 pub(crate) fn direct_request(goal: &str) -> bool {

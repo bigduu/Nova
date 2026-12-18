@@ -6,6 +6,12 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::mpsc::Sender;
 
+const CAPTION: &str = r#"Reply concisely in the user's language for an on-screen caption. Give only the answer. No desktop state is visible. Never claim you acted. Never reveal planning or control markers in prose.
+For an explicit, unconditional instruction to perform one public web search, including opening Chrome to search, return only [[NOVA_SEARCH]]{"query":"exact search terms copied from the user"}. Keep the original language. Include "engine":"google", "engine":"baidu" or "engine":"bing" only when explicitly chosen. Chrome is a browser, not an engine. Never output a URL, command or extra fields.
+For example, 打开 Chrome 然后搜索上海天气 returns [[NOVA_SEARCH]]{"query":"上海天气"}. Open Chrome and search Bing for rust tutorials returns [[NOVA_SEARCH]]{"engine":"bing","query":"rust tutorials"}.
+Ask for missing details. Do not propose a search for private data, a negation, hypothetical, conflicting engines, a different browser or additional actions. Do not turn a web search into a window action.
+For explicit unconditional instructions to operate controls in the current app, return only [[NOVA_DESKTOP]] for approval. Answer ordinary questions normally."#;
+
 const MAX_WIRE: usize = 1024 * 1024;
 const MAX_EVENT: usize = 64 * 1024;
 const MAX_PLAN: usize = 64 * 1024;
@@ -55,11 +61,8 @@ impl ModelClient {
             !goal.trim().is_empty() && goal.len() <= 8192,
             "invalid chat input"
         );
-        self.read_stream(
-            "Reply concisely in the user's language for an on-screen caption. Give only the answer. For explicit unconditional instructions to operate the current app, return only [[NOVA_DESKTOP]] so Nova can propose an action for approval. No desktop state is visible to you. Do not claim you acted. Answer questions normally. No planning details or metadata.",
-            Value::String(goal.to_owned()),
-            Sink::Chat(&update),
-        ).await
+        self.read_stream(CAPTION, Value::String(goal.to_owned()), Sink::Chat(&update))
+            .await
     }
 
     /// Send complete action lines as they arrive. A closed channel alone

@@ -27,13 +27,71 @@ impl SearchEngine {
     }
 }
 
-#[cfg(any(test, target_os = "windows"))]
 fn result_url(engine: SearchEngine, query: &str) -> anyhow::Result<reqwest::Url> {
     let (path, key) = engine.result();
     let mut url = reqwest::Url::parse(engine.home())?;
     url.set_path(path);
     url.query_pairs_mut().append_pair(key, query);
     Ok(url)
+}
+
+/// Hand a confirmed search to the regular Chrome profile. The destination and
+/// application are fixed here. A successful handoff does not verify results.
+#[cfg(target_os = "macos")]
+pub fn open_chrome(engine: SearchEngine, query: &str) -> anyhow::Result<()> {
+    use anyhow::Context;
+    use objc2_app_kit::{NSWorkspace, NSWorkspaceOpenConfiguration};
+    use objc2_foundation::{NSArray, NSString, NSURL};
+
+    let url = result_url(engine, query)?;
+    let url =
+        NSURL::URLWithString(&NSString::from_str(url.as_str())).context("invalid search URL")?;
+    let workspace = NSWorkspace::sharedWorkspace();
+    let app = workspace
+        .URLForApplicationWithBundleIdentifier(&NSString::from_str("com.google.Chrome"))
+        .context("Chrome not installed")?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let done = block2::RcBlock::new(
+        move |app: *mut objc2_app_kit::NSRunningApplication,
+              error: *mut objc2_foundation::NSError| {
+            let _ = tx.send(!app.is_null() && error.is_null());
+        },
+    );
+    workspace.openURLs_withApplicationAtURL_configuration_completionHandler(
+        &NSArray::from_slice(&[&*url]),
+        &app,
+        &NSWorkspaceOpenConfiguration::configuration(),
+        Some(&done),
+    );
+    // Called on a blocking worker, leaving AppKit's main loop free.
+    anyhow::ensure!(
+        rx.recv_timeout(std::time::Duration::from_secs(8))?,
+        "Chrome did not accept the search"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub fn open_chrome(engine: SearchEngine, query: &str) -> anyhow::Result<()> {
+    use windows::{
+        core::{w, PCWSTR},
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    };
+    let url = result_url(engine, query)?;
+    let wide: Vec<_> = url.as_str().encode_utf16().chain([0]).collect();
+    // SAFETY: fixed executable, single percent-encoded HTTPS argument, no shell.
+    let opened = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            w!("chrome.exe"),
+            PCWSTR(wide.as_ptr()),
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    anyhow::ensure!(opened.0 as isize > 32, "could not open Chrome");
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]

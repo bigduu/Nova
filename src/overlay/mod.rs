@@ -1,5 +1,6 @@
 //! A panel owns one supervised turn. UI approval is bound to one proposal,
 //! and cannot be sent through the model, the MCP transport or a chat response.
+mod browser;
 mod controls;
 #[cfg(windows)]
 mod cursor;
@@ -16,6 +17,7 @@ use crate::{
     provider::ModelClient,
 };
 use anyhow::{ensure, Context, Result};
+use browser::open_chrome_request;
 use controls::tr;
 use std::{
     cell::RefCell,
@@ -241,31 +243,10 @@ fn failure_message(target: Option<Foreground>, goal: &str, error: &anyhow::Error
         )
     } else {
         tr(
-            "I couldn’t complete that. Check the connection or try rephrasing.",
-            "未能完成，请检查连接或换一种说法。",
+            "I couldn’t complete this step. Try one action at a time.",
+            "这一步没能完成，请试试一次只做一个操作。",
         )
     }
-}
-
-// Match only a complete direct request. Neither model output nor free-form
-// arguments may select a program, URL, or shell command.
-fn open_chrome_request(goal: &str) -> bool {
-    let goal = goal
-        .trim()
-        .trim_end_matches(['。', '.', '!', '！'])
-        .to_ascii_lowercase();
-    [
-        "打开",
-        "请打开",
-        "启动",
-        "请启动",
-        "open ",
-        "launch ",
-        "please open ",
-    ]
-    .iter()
-    .filter_map(|verb| goal.strip_prefix(verb))
-    .any(|name| matches!(name.trim(), "chrome" | "google chrome" | "谷歌浏览器"))
 }
 
 pub(crate) struct Turn {
@@ -301,40 +282,6 @@ impl Turn {
         self.progress("");
         Ok(())
     }
-    async fn open_chrome(&mut self) -> Result<String> {
-        self.confirm(
-            tr(
-                "Open or focus Google Chrome?",
-                "打开或切换到 Google Chrome？",
-            )
-            .into(),
-        )
-        .await?;
-        let cancel = self.cancel.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            ensure!(!cancel.is_cancelled(), "cancelled");
-            let name = if cfg!(windows) {
-                "chrome.exe"
-            } else {
-                "Google Chrome"
-            };
-            nova::tools::application::open_application(name).map_err(anyhow::Error::from)
-        })
-        .await?;
-        Ok(if result.is_ok() {
-            tr(
-                "Asked the system to open Google Chrome.",
-                "已请求系统打开 Google Chrome。",
-            )
-        } else {
-            tr(
-                "Could not launch Google Chrome. Check that it is installed.",
-                "系统未能启动 Google Chrome，请检查是否已安装。",
-            )
-        }
-        .into())
-    }
-
     async fn run(&mut self, target: Option<Foreground>, goal: &str) -> Result<String> {
         ensure!(!goal.is_empty() && goal.len() <= 8192, "invalid task");
         let backend = config::load()?.backend;
@@ -348,15 +295,17 @@ impl Turn {
         }
         if !local && !live::direct_request(goal) {
             let model = ModelClient::from_backend(backend, 9562, None).await?;
-            const ACTION: &str = "[[NOVA_DESKTOP]]";
             let answer = model
                 .chat(goal, |text| {
-                    if !ACTION.starts_with(text.trim()) && !text.trim().starts_with(ACTION) {
+                    if !browser::is_control_message(&text) {
                         update(text)
                     }
                 })
                 .await?;
-            if answer.trim() != ACTION {
+            if let Some(payload) = answer.trim().strip_prefix(browser::SEARCH) {
+                return self.search(goal, payload).await;
+            }
+            if answer.trim() != browser::DESKTOP {
                 return Ok(answer);
             }
         }
