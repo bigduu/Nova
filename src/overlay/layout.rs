@@ -9,7 +9,10 @@ use nsh_core::{
 use std::sync::OnceLock;
 
 pub(super) const WIDTH: i32 = 440;
-pub(super) const BAR: i32 = 58;
+pub(super) const ORB: i32 = 36;
+// The star and satellite use a fixed 56-unit drawing grid at every display size.
+pub(super) const ARTBOARD: i32 = 56;
+pub(super) const BAR: i32 = 48;
 pub(super) const GAP: i32 = 8;
 const MAX_LINES: usize = 6; // five answer lines plus the Windows approval hint
 
@@ -89,7 +92,7 @@ fn build(lines: usize, separate_hint: bool) -> Layout {
         LOGO,
         ROW,
         Tag::View,
-        &[("width", Number(38.)), ("height", Number(38.))],
+        &[("width", Number(28.)), ("height", Number(28.))],
     );
     child(
         FIELD,
@@ -122,13 +125,13 @@ mod tests {
     #[test]
     fn input_and_logo_stay_fixed_as_the_caption_grows() {
         let idle = layout(0, false);
-        assert_eq!(idle.input, [59, 17, 361, 24]);
-        assert_eq!(idle.logo, [10, 10, 38, 38]);
+        assert_eq!(idle.input, [49, 12, 371, 24]);
+        assert_eq!(idle.logo, [10, 10, 28, 28]);
         assert_eq!(idle.caption, 0);
         for n in 1..=6 {
             for hint in [false, true] {
                 let l = layout(n, hint);
-                assert_eq!(l.input[1] - l.caption, 17);
+                assert_eq!(l.input[1] - l.caption, 12);
                 assert_eq!(l.logo[1] - l.caption, 10);
                 assert_eq!(l.reply, [14, 13, 412, 24 * n as i32]);
                 assert_eq!(l.caption - l.reply[3], if hint { 60 } else { 34 });

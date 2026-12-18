@@ -21,7 +21,7 @@ use windows::{
 };
 
 const BASE: COLORREF = COLORREF(0x00242320);
-use super::layout::{layout, BAR, GAP, WIDTH};
+use super::layout::{layout, ARTBOARD, BAR, GAP, ORB, WIDTH};
 const GOAL: usize = 11;
 
 // Win32 can call our window procedure synchronously from a setter. Queue only
@@ -70,16 +70,16 @@ unsafe fn draw_orb(hwnd: HWND) {
             (24, 24),
         ]
         .map(|(x, y)| POINT {
-            x: left + x * size / 56,
-            y: top + y * size / 56,
+            x: left + x * size / ARTBOARD,
+            y: top + y * size / ARTBOARD,
         });
         let _ = Polygon(dc, &points);
         let _ = Ellipse(
             dc,
-            left + size * 36 / 56,
-            top + size * 15 / 56,
-            left + size * 41 / 56,
-            top + size * 20 / 56,
+            left + size * 36 / ARTBOARD,
+            top + size * 15 / ARTBOARD,
+            left + size * 41 / ARTBOARD,
+            top + size * 20 / ARTBOARD,
         );
         SelectObject(dc, pen);
         SelectObject(dc, old);
@@ -174,7 +174,7 @@ impl Panel {
         );
         let work = work_area(HWND::default())?;
         let dpi = GetDpiForSystem() as i32;
-        let size = 56 * dpi / 96;
+        let size = ORB * dpi / 96;
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
             class.lpszClassName,
@@ -243,7 +243,7 @@ impl Panel {
         let work = work_area(self.hwnd)?;
         let scale = |n| n * self.dpi / 96;
         let h = if fold {
-            scale(56)
+            scale(ORB)
         } else {
             scale(BAR + caption)
         };

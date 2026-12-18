@@ -21,7 +21,7 @@ use objc2_foundation::{
 };
 use std::cell::{Cell, RefCell};
 
-const ORB: f64 = 56.0;
+const ORB: f64 = super::layout::ORB as f64;
 const WIDTH: f64 = super::layout::WIDTH as f64;
 const BAR: f64 = super::layout::BAR as f64;
 const GAP: f64 = super::layout::GAP as f64;
@@ -165,7 +165,7 @@ define_class!(
         #[unsafe(method(mouseUp:))]
         fn released(&self, event: &NSEvent) {
             let p = event.locationInWindow();
-            if self.ivars().drag.take().is_some() && !self.ivars().moved.get() && p.y < BAR && p.x < ORB {
+            if self.ivars().drag.take().is_some() && !self.ivars().moved.get() && p.y < BAR && p.x < BAR {
                 self.ivars().action.set(FOLD);
             }
         }
@@ -196,7 +196,7 @@ fn draw_background(bounds: NSRect) {
 }
 
 fn draw_orb(left: f64, bottom: f64, size: f64) {
-    let k = size / ORB;
+    let k = size / f64::from(super::layout::ARTBOARD);
     let point = |x, y| NSPoint::new(left + x * k, bottom + y * k);
     NSColor::colorWithSRGBRed_green_blue_alpha(0.04, 0.20, 0.19, 0.9).set();
     NSBezierPath::bezierPathWithOvalInRect(rect(left + k, bottom + k, 54. * k, 54. * k)).fill();
