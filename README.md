@@ -40,15 +40,27 @@ to expand or collapse. Type in the single-line field and press Enter. Replies ap
 above the field and scroll if needed. Esc stops a turn or collapses an idle panel.
 Close it with ⌘W or Alt+F4.
 
-With the default backend, type `Open Chrome` and press Enter. Confirm in the field
-with ⌘Enter on macOS or Ctrl+Enter on Windows. Nova asks the system to open or
-focus Google Chrome locally, without calling a model.
+With the default backend, press Enter once for `Open Chrome` or
+`Open Chrome and search Bing for Hangzhou weather`. Clear launch and public search
+commands run locally without another approval. A search sends the terms to the
+selected engine in your regular Chrome profile and may appear in browser history.
+Specify Google, Baidu or Bing, or let Nova use `NOVA_SEARCH_ENGINE` and then the
+region default (Baidu in China, Google elsewhere). Other window controls still
+require approval.
 
-For `Open Chrome and search Bing for Hangzhou weather`, the configured chat model
-extracts the search terms from your request. Check the engine and terms before
-confirming. Nova then opens the search in your regular Chrome profile, where it
-may appear in browser history. If you omit the engine, Nova uses
-`NOVA_SEARCH_ENGINE` or the region default (Baidu in China, Google elsewhere).
+**Voice input**  On macOS, right-click the logo or press ⌘D in the field. On
+Windows, press Ctrl+D in the field. Speak one request, then pause to send it.
+Esc cancels. Listening stops after at most 20 seconds. Only the final transcript
+is submitted, using the same routing as typed text. Audio stays on the device.
+Allow microphone access when prompted. Windows uses the installed desktop speech
+language. Win+H is also available for system dictation with manual submission.
+
+On Mac, Nova uses on-device Apple speech recognition in the panel language
+(Chinese or English). Enable Dictation and allow Speech Recognition if prompted.
+For offline Whisper, build with `--features local-speech` (requires CMake) and place
+[the multilingual Base Q5_1 model](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-q5_1.bin)
+at `~/.nova/models/whisper/ggml-base-q5_1.bin`. Nova checks its SHA-256 before
+loading it. With that model installed only microphone permission is required.
 
 To interact with a window, switch to the app first, then open the field and try `Click Search`.
 Nova detects the active window and marks the proposed location with a virtual cursor.

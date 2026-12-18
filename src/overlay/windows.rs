@@ -1,5 +1,6 @@
 //! Win32 Nova Live window. The owner thread dispatches all UI events.
 //! EDIT controls use the system IME. No keyboard hooks or synthetic input.
+mod voice;
 use super::{controls::*, Ui};
 use anyhow::{ensure, Result};
 use std::cell::Cell;
@@ -13,7 +14,8 @@ use windows::{
             Controls::{EM_SCROLLCARET, EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETSEL},
             HiDpi::GetDpiForSystem,
             Input::KeyboardAndMouse::{
-                GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_ESCAPE, VK_RETURN,
+                GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_D,
+                VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT,
             },
             WindowsAndMessaging::*,
         },
@@ -23,6 +25,15 @@ use windows::{
 const BASE: COLORREF = COLORREF(0x00242320);
 use super::layout::{layout, ARTBOARD, BAR, GAP, ORB, WIDTH};
 const GOAL: usize = 11;
+const DICTATE: usize = 12;
+
+fn voice_unavailable() -> String {
+    tr(
+        "No speech recognized. Check your microphone and speech pack, or try Win+H.",
+        "未识别到语音。请检查麦克风和语音包，或试试 Win+H。",
+    )
+    .into()
+}
 
 // Win32 can call our window procedure synchronously from a setter. Queue only
 // value types there; no pointer to Rust state ever escapes to native code.
@@ -334,8 +345,8 @@ pub(super) fn run(ui: Ui) -> Result<()> {
             layout(0, false).input,
         )?;
         let hint = HSTRING::from(tr(
-            "Ask a question or give Nova a task…",
-            "问我，或让我帮你操作…",
+            "Ask Nova · Ctrl+D to speak and send",
+            "问我，或按 Ctrl+D 说话并发送",
         ));
         SendMessageW(
             input,
@@ -360,6 +371,7 @@ pub(super) fn run(ui: Ui) -> Result<()> {
         );
         let mut msg = MSG::default();
         let mut previous = None;
+        let mut voice: Option<voice::Session> = None;
         loop {
             let outcome = GetMessageW(&mut msg, None, 0, 0).0;
             ensure!(outcome >= 0, "Nova Live message loop failed");
@@ -374,6 +386,16 @@ pub(super) fn run(ui: Ui) -> Result<()> {
             if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_ESCAPE.0 as usize {
                 if msg.lParam.0 & (1 << 30) == 0 {
                     ACTION.set(STOP);
+                }
+            } else if msg.message == WM_KEYDOWN
+                && msg.wParam.0 == VK_D.0 as usize
+                && msg.hwnd == input
+                && GetKeyState(VK_CONTROL.0 as i32) < 0
+                && GetKeyState(VK_MENU.0 as i32) >= 0
+                && GetKeyState(VK_SHIFT.0 as i32) >= 0
+            {
+                if msg.lParam.0 & (1 << 30) == 0 {
+                    ACTION.set(DICTATE);
                 }
             } else if msg.message == WM_KEYDOWN
                 && msg.wParam.0 == VK_RETURN.0 as usize
@@ -393,12 +415,47 @@ pub(super) fn run(ui: Ui) -> Result<()> {
             if msg.message == WM_TIMER {
                 super::cursor::tick();
             }
-            let action = ACTION.take();
+            let mut action = ACTION.take();
             if action == QUIT {
                 break;
             }
-            let edited = EDITED.take() && controls.view.running;
+            let changed = EDITED.take();
+            let edited = changed && controls.view.running;
             let mut folded = FOLDED.get();
+            // Prefer any edit or takeover to an utterance already queued.
+            let focused = !folded && GetForegroundWindow() == hwnd && GetFocus() == input;
+            let mut voice_changed = false;
+            if voice.is_some() && (!focused || changed || action != 0) {
+                voice = None;
+                controls.view.message.clear();
+                voice_changed = true;
+                // Never submit the old field value when stopping dictation.
+                if action != FOLD {
+                    action = 0;
+                }
+            } else if let Some(result) = voice.as_ref().and_then(voice::Session::poll) {
+                voice = None;
+                voice_changed = true;
+                match result {
+                    Ok(phrase) => {
+                        SetWindowTextW(input, &HSTRING::from(&phrase))?;
+                        EDITED.set(false); // synchronous EN_CHANGE from SetWindowTextW
+                        controls.action(START, phrase);
+                    }
+                    Err(_) => controls.view.message = voice_unavailable(),
+                }
+            } else if action == DICTATE && focused && !controls.view.running {
+                voice = voice::Session::start().ok();
+                controls.view.message = if voice.is_some() {
+                    tr(
+                        "Listening… Pause to send · Esc to cancel",
+                        "正在听… 说完自动发送，Esc 取消",
+                    )
+                    .into()
+                } else {
+                    voice_unavailable()
+                };
+            }
             if edited {
                 controls.stop();
             }
@@ -415,7 +472,7 @@ pub(super) fn run(ui: Ui) -> Result<()> {
             } else if action != 0 && !edited && !folded {
                 controls.action(action, text(input));
             }
-            if controls.update() || edited || action != 0 {
+            if controls.update() || edited || voice_changed || action != 0 {
                 let v = &controls.view;
                 let mut answer = v.message.replace("\r\n", "\n").replace('\n', "\r\n");
                 if v.approval.is_some() {

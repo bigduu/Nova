@@ -1,6 +1,9 @@
 //! Native Nova panel. AppKit owns the field editor (including IME composition).
 //! This view can share the menu app's main loop or run standalone.
 mod menu;
+mod voice;
+
+const DICTATE: usize = 6;
 
 use super::{controls::*, Ui};
 use anyhow::{Context, Result};
@@ -54,6 +57,7 @@ define_class!(
                 if !composing {
                     let command = match key.as_str() {
                         "w" => Some(QUIT),
+                        "d" => Some(DICTATE),
                         "\r" | "\u{3}" => Some(APPROVE),
                         _ => None,
                     };
@@ -142,6 +146,12 @@ define_class!(
         #[unsafe(method(acceptsFirstMouse:))]
         fn accepts_first(&self, _event: Option<&NSEvent>) -> bool { true }
 
+        #[unsafe(method(rightMouseDown:))]
+        fn speak(&self, event: &NSEvent) {
+            let p = event.locationInWindow();
+            if p.y < BAR && p.x < BAR { self.ivars().action.set(DICTATE); }
+        }
+
         #[unsafe(method(mouseDown:))]
         fn pressed(&self, _event: &NSEvent) {
             if let Some(win) = self.window() {
@@ -228,6 +238,7 @@ pub(super) struct Panel {
     status: Retained<NSTextField>,
     message: Retained<NSTextView>,
     controls: RefCell<Controls>,
+    voice: RefCell<Option<voice::Session>>,
 }
 
 impl Panel {
@@ -267,8 +278,8 @@ impl Panel {
             unsafe { msg_send![super(allocated), initWithFrame: rect(0.,0.,ORB,ORB)] };
         window.setContentView(Some(&surface));
         surface.setToolTip(Some(&NSString::from_str(tr(
-            "Click to toggle · drag to move · ⌘W to close",
-            "点击收起或展开，拖动移动，⌘W 关闭",
+            "Click to toggle · drag to move · right-click to speak and send",
+            "点击收起或展开，拖动移动，右键说话并发送",
         ))));
         let input = NSTextField::textFieldWithString(&NSString::from_str(""), mtm);
         let [x, y, w, h] = super::layout::layout(0, false).input.map(f64::from);
@@ -280,8 +291,8 @@ impl Panel {
         input.setBordered(false);
         input.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
         input.setPlaceholderString(Some(&NSString::from_str(tr(
-            "Ask a question or give Nova a task…",
-            "问我，或让我帮你操作…",
+            "Ask Nova · ⌘D to speak and send",
+            "问我，或按 ⌘D 说话并发送",
         ))));
         input.setHidden(true);
         // SAFETY: surface is retained until the delegate has been detached.
@@ -315,6 +326,7 @@ impl Panel {
             status,
             message,
             controls: RefCell::new(Controls::new(ui)),
+            voice: RefCell::new(None),
         };
         this.window.orderFrontRegardless();
         Ok(this)
@@ -339,6 +351,7 @@ impl Panel {
 
     fn hide(&self) {
         // Never let pending approvals or queued input survive a deliberate hide.
+        self.voice.borrow_mut().take();
         self.controls.borrow_mut().stop();
         self.surface.ivars().action.take();
         self.window.ivars().take();
@@ -408,7 +421,56 @@ impl Panel {
         if self.input.isHidden() || !self.window.isKeyWindow() {
             controls.capture_target(false);
         }
-        let edited = self.surface.ivars().edited.take() && controls.view.running;
+        let changed = self.surface.ivars().edited.take();
+        let edited = changed && controls.view.running;
+        let mut speaking = self.voice.borrow_mut();
+        if action == DICTATE && speaking.is_none() && !controls.view.running && !changed {
+            drop(controls);
+            if self.input.isHidden() {
+                self.toggle();
+            } else {
+                self.window.makeKeyAndOrderFront(None);
+                self.window.makeFirstResponder(Some(&self.input));
+            }
+            *speaking = Some(voice::Session::new(self.window.mtm()));
+            controls = self.controls.borrow_mut();
+            action = 0;
+        }
+        if let Some(session) = speaking.as_ref() {
+            // Never send the previous contents of the field while listening.
+            if changed || matches!(action, STOP | FOLD) || !self.window.isKeyWindow() {
+                speaking.take();
+                controls.view.message.clear();
+                drop(controls);
+                if action == FOLD {
+                    self.toggle();
+                } else {
+                    self.render();
+                }
+                return true;
+            }
+            if matches!(action, DICTATE | START) {
+                session.finish();
+            }
+            match session.poll() {
+                None => return true,
+                Some(voice::Event::Progress(text)) => controls.view.message = text,
+                Some(voice::Event::Failed(text)) => {
+                    speaking.take();
+                    controls.view.message = text;
+                }
+                Some(voice::Event::Final(text)) => {
+                    speaking.take();
+                    self.window.makeFirstResponder(None);
+                    self.input.setStringValue(&NSString::from_str(&text));
+                    self.window.makeFirstResponder(Some(&self.input));
+                    controls.action(START, text);
+                }
+            }
+            drop(controls);
+            self.render();
+            return true;
+        }
         if edited {
             controls.stop();
         }
@@ -439,6 +501,7 @@ impl Panel {
 
 impl Drop for Panel {
     fn drop(&mut self) {
+        self.voice.get_mut().take();
         self.controls.get_mut().stop();
         // SAFETY: disconnect the delegates while the view hierarchy is live.
         unsafe {

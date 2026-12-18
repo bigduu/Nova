@@ -293,6 +293,9 @@ impl Turn {
         if open_chrome_request(goal) {
             return self.open_chrome().await;
         }
+        if let Some(request) = browser::direct_search(goal) {
+            return self.search(Some(request)).await;
+        }
         if !local && !live::direct_request(goal) {
             let model = ModelClient::from_backend(backend, 9562, None).await?;
             let answer = model
@@ -303,7 +306,7 @@ impl Turn {
                 })
                 .await?;
             if let Some(payload) = answer.trim().strip_prefix(browser::SEARCH) {
-                return self.search(goal, payload).await;
+                return self.search(browser::parse_search(goal, payload)).await;
             }
             if answer.trim() != browser::DESKTOP {
                 return Ok(answer);
@@ -473,23 +476,6 @@ mod tests {
         ] {
             assert!(!open_chrome_request(goal), "{goal}");
         }
-    }
-
-    #[tokio::test]
-    async fn chrome_waits_for_confirmation_and_can_be_stopped() {
-        let (out, mut views) = watch::channel(View::idle(""));
-        let (_tx, approvals) = mpsc::channel(1);
-        let cancel = CancellationToken::new();
-        let mut turn = Turn {
-            out,
-            approvals,
-            cancel: cancel.clone(),
-        };
-        let task = tokio::spawn(async move { turn.open_chrome().await });
-        views.changed().await.unwrap();
-        assert!(views.borrow().approval.is_some());
-        cancel.cancel();
-        assert!(task.await.unwrap().is_err());
     }
 
     #[tokio::test]

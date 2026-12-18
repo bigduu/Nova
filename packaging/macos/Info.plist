@@ -28,6 +28,10 @@
     <true/>
     <key>LSUIElement</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Nova listens for one spoken request when you start voice input.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Nova transcribes your spoken request on this Mac and submits the final text.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Nova uses Apple Events to activate browser elements requested by your MCP client.</string>
     <key>NSHighResolutionCapable</key>

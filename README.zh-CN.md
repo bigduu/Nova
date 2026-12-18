@@ -33,13 +33,21 @@
 Logo 和一行输入框。按回车提交，回答显示在上方，长回答可以滚动。按 Esc 停止，
 空闲时按 Esc 收起。用 ⌘W 或 Alt+F4 关闭浮窗。
 
-使用默认后端时，输入 `打开 Chrome` 并回车，看到提示后在输入框中按 ⌘回车（Windows 为 Ctrl+Enter）确认。
-Nova 会直接请求系统打开 Google Chrome 或将其切到前台，无需调用模型。
-
-输入 `打开 Chrome，然后搜索杭州天气` 时，聊天模型会从原话中提取搜索词。
-核对浮窗显示的搜索引擎和关键词后再确认。Nova 会在常用的 Chrome 配置中打开搜索页，
-搜索可能会保存在浏览记录中。可以在指令中指定百度、Google 或 Bing。未指定时优先使用
+使用默认后端时，输入 `打开 Chrome` 或 `打开 Chrome，然后用 Google 搜索杭州天气` 并回车即可。
+明确的启动和公开搜索指令在本机直接处理，无需再次确认。搜索会在常用的 Chrome 配置中打开，
+将关键词交给所选搜索引擎，可能留下浏览记录。可以指定百度、Google 或 Bing。未指定时优先使用
 `NOVA_SEARCH_ENGINE`，否则按系统地区选择（中国用百度，其他地区用 Google）。
+
+**语音输入**　在 Mac 上右键点击小球或在输入框按 ⌘D，Windows 在输入框按 Ctrl+D。
+说完一句并停顿，Nova 就会发送，按 Esc 可取消。每次最多听 20 秒。音频只在本机处理，
+识别完成的文字与键盘输入走相同流程。首次使用请允许麦克风访问。Windows 使用已安装的
+系统语音语言，也可以按 Win+H 听写后手动回车。
+
+Mac 默认使用与浮窗语言对应的本机听写（中文或英文），请按系统提示开启听写并允许语音识别。
+如需离线 Whisper，可安装 CMake 后用 `--features local-speech` 构建，并把
+[多语言 Base Q5_1 模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-q5_1.bin)
+放到 `~/.nova/models/whisper/ggml-base-q5_1.bin`。Nova 会在加载前校验 SHA-256。
+模型就位后只需麦克风权限。
 
 要操作窗口里的控件，先切到该应用，再打开输入框，例如输入 `点击“搜索”`。Nova 自动识别前台窗口，
 显示虚拟光标。每次操作都需按 ⌘回车（Windows 为 Ctrl+Enter）确认。修改指令会停止当前任务。

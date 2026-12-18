@@ -468,6 +468,9 @@ expected = {
 for key, value in expected.items():
     if info.get(key) != value:
         raise SystemExit(f"unexpected Info.plist {key}: {info.get(key)!r}")
+for key in ("NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"):
+    if not info.get(key):
+        raise SystemExit(f"Info.plist is missing {key}")
 if not info.get("NSAppleEventsUsageDescription"):
     raise SystemExit("Info.plist is missing NSAppleEventsUsageDescription")
 if info.get("NovaReleaseVersion") != "1.2.3-beta.1+build.7":
