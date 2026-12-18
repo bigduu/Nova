@@ -40,7 +40,11 @@ to expand or collapse. Type in the single-line field and press Enter. Replies ap
 above the field and scroll if needed. Esc stops a turn or collapses an idle panel.
 Close it with ⌘W or Alt+F4.
 
-For desktop tasks, switch to the app first, then open the field and try `Click Search`.
+With the default backend, type `Open Chrome` and press Enter. Confirm in the field
+with ⌘Enter on macOS or Ctrl+Enter on Windows. Nova asks the system to open or
+focus Google Chrome locally, without calling a model.
+
+To interact with a window, switch to the app first, then open the field and try `Click Search`.
 Nova detects the active window and marks the proposed location with a virtual cursor.
 Approve each action with ⌘Enter on macOS or Ctrl+Enter on Windows. Nova rechecks the
 window, frame and named control before dispatch. Editing stops the turn. Stopping

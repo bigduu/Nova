@@ -247,6 +247,27 @@ fn failure_message(target: Option<Foreground>, goal: &str, error: &anyhow::Error
     }
 }
 
+// Match only a complete direct request. Neither model output nor free-form
+// arguments may select a program, URL, or shell command.
+fn open_chrome_request(goal: &str) -> bool {
+    let goal = goal
+        .trim()
+        .trim_end_matches(['。', '.', '!', '！'])
+        .to_ascii_lowercase();
+    [
+        "打开",
+        "请打开",
+        "启动",
+        "请启动",
+        "open ",
+        "launch ",
+        "please open ",
+    ]
+    .iter()
+    .filter_map(|verb| goal.strip_prefix(verb))
+    .any(|name| matches!(name.trim(), "chrome" | "google chrome" | "谷歌浏览器"))
+}
+
 pub(crate) struct Turn {
     out: watch::Sender<View>,
     approvals: mpsc::Receiver<u64>,
@@ -280,6 +301,40 @@ impl Turn {
         self.progress("");
         Ok(())
     }
+    async fn open_chrome(&mut self) -> Result<String> {
+        self.confirm(
+            tr(
+                "Open or focus Google Chrome?",
+                "打开或切换到 Google Chrome？",
+            )
+            .into(),
+        )
+        .await?;
+        let cancel = self.cancel.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            ensure!(!cancel.is_cancelled(), "cancelled");
+            let name = if cfg!(windows) {
+                "chrome.exe"
+            } else {
+                "Google Chrome"
+            };
+            nova::tools::application::open_application(name).map_err(anyhow::Error::from)
+        })
+        .await?;
+        Ok(if result.is_ok() {
+            tr(
+                "Asked the system to open Google Chrome.",
+                "已请求系统打开 Google Chrome。",
+            )
+        } else {
+            tr(
+                "Could not launch Google Chrome. Check that it is installed.",
+                "系统未能启动 Google Chrome，请检查是否已安装。",
+            )
+        }
+        .into())
+    }
+
     async fn run(&mut self, target: Option<Foreground>, goal: &str) -> Result<String> {
         ensure!(!goal.is_empty() && goal.len() <= 8192, "invalid task");
         let backend = config::load()?.backend;
@@ -287,6 +342,9 @@ impl Turn {
         let local = matches!(backend, Backend::Local {});
         if let Backend::Acp { command, args } = backend {
             return acp::run(&command, &args, goal, update).await;
+        }
+        if open_chrome_request(goal) {
+            return self.open_chrome().await;
         }
         if !local && !live::direct_request(goal) {
             let model = ModelClient::from_backend(backend, 9562, None).await?;
@@ -442,6 +500,48 @@ pub fn terminal(runtime: &Runtime, options: live::Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chrome_launch_only_matches_direct_requests() {
+        for goal in [
+            "打开chrome",
+            "打开 Chrome",
+            "请打开谷歌浏览器。",
+            "Open Google Chrome!",
+            "Launch Chrome",
+        ] {
+            assert!(open_chrome_request(goal), "{goal}");
+        }
+        for goal in [
+            "不要打开 Chrome",
+            "怎么打开 Chrome",
+            "打开 Chrome？",
+            "打开 Chrome 搜索天气",
+            "open chrome --new-window",
+            "Open https://example.org",
+            "openchrome",
+            "Chrome",
+        ] {
+            assert!(!open_chrome_request(goal), "{goal}");
+        }
+    }
+
+    #[tokio::test]
+    async fn chrome_waits_for_confirmation_and_can_be_stopped() {
+        let (out, mut views) = watch::channel(View::idle(""));
+        let (_tx, approvals) = mpsc::channel(1);
+        let cancel = CancellationToken::new();
+        let mut turn = Turn {
+            out,
+            approvals,
+            cancel: cancel.clone(),
+        };
+        let task = tokio::spawn(async move { turn.open_chrome().await });
+        views.changed().await.unwrap();
+        assert!(views.borrow().approval.is_some());
+        cancel.cancel();
+        assert!(task.await.unwrap().is_err());
+    }
 
     #[tokio::test]
     async fn stale_approval_cannot_authorize_another_step_and_stop_takes_priority() {
