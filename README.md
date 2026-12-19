@@ -512,6 +512,7 @@ unrelated project. The npm package is `@bigduu/nova` (see above).
 | Path | What you get |
 | --- | --- |
 | [Published v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0) (Homebrew and release archives) | Screenshots, `zoom_region`, OCR, numbered marks with `click_mark`, mouse/keyboard input, AX/UIA actions including `ax_read` / `read_ui` / `ax_activate`, `inspect_app`, managed `nova mcp`, Nova.app development preview, optional Chrome DevTools sidecar, consent-based [Chrome bridge](chrome/README.md), windows/apps, clipboard, `batch_actions` (64-step limit + structured failure), `wait`. |
+| [v0.3.4](https://github.com/bigduu/Nova/releases/tag/v0.3.4) | Signs plugin release metadata so Bamboo can verify npm updates independently. |
 | [v0.3.3](https://github.com/bigduu/Nova/releases/tag/v0.3.3) | Adds streaming button plans across pages, verified Jiandu routines and a separate Agent verification step without another planning request. |
 | [v0.3.2](https://github.com/bigduu/Nova/releases/tag/v0.3.2) | Adds `nova live` and `nova agent`. Shared semantic matching requires a compatible Bamboo host and a separate MiniLM pack. |
 | `master` (tip of development) | Build from source for unreleased work. |
