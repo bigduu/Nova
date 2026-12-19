@@ -20,8 +20,11 @@ pub use crate::platform::mac::elements::{CachedElement, UiElement};
 #[cfg(target_os = "windows")]
 pub use crate::platform::windows::elements::{CachedElement, UiElement};
 
+#[cfg(all(target_os = "linux", feature = "linux-desktop"))]
+pub use crate::platform::linux::{CachedElement, UiElement};
+
 /// Same re-export, from the headless stub backend (every other OS) — the
 /// types exist so the shared tool layer compiles; marks are always empty
 /// there (see `platform::headless`'s module doc).
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 pub use crate::platform::headless::{CachedElement, UiElement};

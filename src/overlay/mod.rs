@@ -5,6 +5,8 @@ mod controls;
 #[cfg(windows)]
 mod cursor;
 mod layout;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(windows)]
@@ -88,6 +90,14 @@ struct Foreground {
 }
 impl Foreground {
     fn current(previous: Option<Self>) -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            let (pid, id) = nova::platform::linux::active_window()?;
+            if pid == std::process::id() as i32 {
+                return previous;
+            }
+            (pid > 0 && id > 0).then_some(Self { pid, id })
+        }
         #[cfg(target_os = "macos")]
         {
             let pid = objc2_app_kit::NSWorkspace::sharedWorkspace()
@@ -387,6 +397,13 @@ impl Turn {
             )
             .into());
         }
+        #[cfg(target_os = "linux")]
+        if nova::platform::linux::is_wayland() {
+            return Ok(tr(
+                "Desktop control requires an X11 session. Chat and browser launches are available on Wayland.",
+                "桌面操作需要 X11 会话。Wayland 下可以聊天和打开浏览器。",
+            ).into());
+        }
         let target = target.context(tr(
             "Switch to the app first, then ask again.",
             "请先切到要操作的应用，再告诉我需要做什么。",
@@ -427,6 +444,8 @@ fn local_chat_only_captures_for_explicit_localization() {
 
 pub fn run(runtime: &Runtime) -> Result<()> {
     let ui = Ui::new(runtime);
+    #[cfg(target_os = "linux")]
+    return linux::run(ui);
     #[cfg(target_os = "macos")]
     return mac::run(ui);
     #[cfg(windows)]
@@ -466,8 +485,19 @@ pub(crate) use controls::tr as translate;
 /// clears the mark. Its screen-space point never becomes an input authority.
 pub(crate) struct Cue(Option<(f64, f64)>);
 impl Cue {
+    pub fn describe(&self, message: String) -> String {
+        // Overlaying the target itself would change X11 verification captures.
+        #[cfg(target_os = "linux")]
+        if let Some((x, y)) = self.0 {
+            return format!("{message}  ({x:.0}, {y:.0})");
+        }
+        message
+    }
+
     pub fn new(point: Option<(f64, f64)>) -> Self {
         if let Some(p) = point {
+            #[cfg(target_os = "linux")]
+            let _ = p;
             #[cfg(target_os = "macos")]
             nova::platform::mac::cursor_overlay::proposal(Some(p));
             #[cfg(windows)]
@@ -477,6 +507,10 @@ impl Cue {
     }
     pub fn dispatched(mut self, scroll: Option<i32>) {
         if let Some(p) = self.0.take() {
+            #[cfg(target_os = "linux")]
+            {
+                let _ = (p, scroll);
+            }
             #[cfg(target_os = "macos")]
             {
                 nova::platform::mac::cursor_overlay::proposal(None);

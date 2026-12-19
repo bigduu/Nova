@@ -147,6 +147,9 @@ impl Action {
         match self {
             Self::Click { .. } => match label {
                 Some(name) => format!("{} {name:?}{}", tr("Click", "点击"), tr("?", "？")),
+                None if cfg!(target_os = "linux") => {
+                    tr("Click this position?", "点击这个位置？").into()
+                }
                 None => tr("Click where the pointer is?", "点击光标指向的位置？").into(),
             },
             Self::Scroll { lines, .. } => {
@@ -772,7 +775,7 @@ async fn supervised(
                 );
                 let cue = overlay::Cue::new(decision.point(&frame)?);
                 if let Some(ui) = panel.as_deref_mut() {
-                    let prompt = decision.prompt(label.as_deref());
+                    let prompt = cue.describe(decision.prompt(label.as_deref()));
                     ui.confirm(prompt).await?;
                     window.approved()?;
                 } else {
@@ -871,7 +874,7 @@ async fn supervised(
 
 fn region_default(locale: &str) -> SearchEngine {
     let region = locale
-        .split('@')
+        .split(['@', '.'])
         .next()
         .unwrap_or_default()
         .split(['_', '-'])
@@ -916,6 +919,12 @@ fn select_engine(
         .ok()
         .filter(|out| out.status.success())
         .and_then(|out| String::from_utf8(out.stdout).ok())
+        .unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .find(|value| !value.is_empty())
         .unwrap_or_default();
     Ok(region_default(locale.trim()))
 }
@@ -1029,7 +1038,7 @@ pub async fn run(mut options: Options) -> Result<()> {
     );
     let Some(window) = options.window.as_ref() else {
         let (engine, query) = search_query(&options).await?;
-        #[cfg(target_os = "windows")]
+        #[cfg(not(target_os = "macos"))]
         eprintln!("Open {engine:?} in your default browser with query {query:?}. This may appear in browser history.");
         #[cfg(target_os = "macos")]
         eprintln!("Open a temporary Chrome window and send this query to {engine:?}: {query:?}");
@@ -1045,7 +1054,7 @@ pub async fn run(mut options: Options) -> Result<()> {
         ensure!(answer.trim() == "yes", "cancelled");
         #[cfg(target_os = "macos")]
         return nova::browser::web_search(engine, &query).await;
-        #[cfg(target_os = "windows")]
+        #[cfg(not(target_os = "macos"))]
         return nova::search::open_default_browser(engine, &query);
     };
     ensure!(!window.trim().is_empty(), "provide a window title");

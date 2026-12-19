@@ -2,15 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-**让任何 MCP agent 直接操作你 Mac 或 Windows 上的真实应用。** Nova 是单个 Rust
-二进制文件，不需要 Python 运行时。它为 Claude Desktop、Cursor、Codex、Claude Code
-等 MCP 客户端提供 macOS 和 Windows 上的截图、系统原生 OCR、键盘鼠标输入、剪贴板、
-窗口/应用控制，以及无障碍接口（Accessibility / UIA）操作。
+**让 MCP Agent 操作 macOS、Windows 或 Linux 桌面。** Nova 提供截图、OCR、键鼠输入、剪贴板、窗口管理和无障碍控件操作。Linux 桌面版从源码构建，支持 X11。Wayland 上可以使用原生模型中心和浮窗对话。
 
 [下载](https://github.com/bigduu/Nova/releases/latest) · [Bodhi](https://github.com/bigduu/Zenith) 组件之一 · [Bodhi 桌面版](https://github.com/bigduu/Bodhi-AI/releases/latest) · [MIT 开源](LICENSE)
 
-- **操作你正在用的真实桌面，不是虚拟机**：支持 macOS 14+（Apple Silicon 和 Intel）
-  以及 Windows x64/ARM64。
+- **操作你正在用的真实桌面，不是虚拟机**：支持 macOS 14+（Apple Silicon 和 Intel）、Windows x64/ARM64 和 Linux X11。
 - **先看清再点击**：读取 Accessibility/UIA 控件，使用 Apple Vision 或 Windows OCR
   识别文字，支持单窗口截图和局部放大。点击坐标按截图的像素空间给出，再映射回屏幕。
 - **什么文字都能输入**：键盘输入支持完整 Unicode，包括中文、日文、韩文和 emoji。
@@ -336,7 +332,28 @@ python3 scripts/package-live-local.py --model-only minilm-zh-en-v1.zip
 | macOS 14+（手动） | 从 [Releases](https://github.com/bigduu/Nova/releases/latest) 下载 `nova-v<version>-universal-apple-darwin.tar.gz` |
 | Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
 | Windows ARM64 | `nova-v<version>-aarch64-pc-windows-msvc.zip` |
-| Linux | 不支持桌面操作（只能做无界面的协议检查） |
+| Linux | [从源码构建 GTK 桌面版](#linux-桌面版) |
+
+### Linux 桌面版
+
+需要 Rust 1.97+、GTK 4.14+ 和桌面会话。在 Debian 13 或 Ubuntu 24.04 的 Nova 源码目录执行以下命令。
+
+```sh
+sudo apt install build-essential pkg-config libgtk-4-dev libssl-dev libglib2.0-bin \
+  xdotool xclip libsecret-tools at-spi2-core python3-gi gir1.2-atspi-2.0 \
+  tesseract-ocr tesseract-ocr-chi-sim fonts-noto-cjk
+cargo install --locked --path . --features linux-desktop
+nova settings
+nova overlay
+```
+
+- **模型中心**使用 NSH 的 GTK 窗口。可下载、续传和校验模型，连接 Bamboo 或兼容 OpenAI 的 HTTP 服务（SSE 或 JSON）。在 Linux 上运行本地模型需连接本机推理服务。Apple Silicon 推理脚本和语音听写不适用。保存密钥需要会话 D-Bus 和已解锁的 Secret Service 密钥环，也可在配置文件中指定环境变量名。
+- **浮窗**支持拖动、单击展开、回车发送、Esc 停止或收起。右键点图标打开模型中心或退出。Ctrl+Enter 确认当前步骤，Ctrl+Q 退出。X11 下 Nova 请求窗口管理器置顶。
+- **X11 桌面操作**需要 XTEST 和支持 EWMH 的窗口管理器。用 `nova --selftest` 检查截图、窗口和指针。键鼠事件发给前台窗口。Live 每次执行前复核目标，输入文字还需通过 AT-SPI 验证焦点。无障碍控件读取和按钮操作使用系统 Python 的 AT-SPI 绑定，OCR 使用 Tesseract。可先用 `nova live --window "窗口标题" --local-only "点击 保存"` 预览。
+- **Wayland** 支持窗口、对话和浏览器启动。全局截图和键鼠控制需要登录原生 X11 会话，XWayland 不提供这些能力。Wayland 剪贴板需要 `wl-clipboard`，置顶行为由合成器决定。
+- **无界面构建**省略 `--features linux-desktop` 即可。现有 Docker 镜像仍只提供无界面模式。
+
+### 其他平台
 
 **Homebrew（macOS）：**
 
@@ -468,7 +485,7 @@ Desktop、Cursor，或运行 Claude Code / Codex 的终端或 IDE 授予**辅助
 }
 ```
 
-Windows 和 Linux 无界面构建提供普通的 stdio MCP。macOS 上 `mcp` 只会连接独立的 Nova.app，
+Windows 和 Linux 构建提供普通的 stdio MCP。macOS 上 `mcp` 只会连接独立的 Nova.app，
 需要时通过 LaunchServices 启动它。请单独安装这个应用，打开一次，并给 Nova 授予**辅助功能**
 权限；截图、OCR 和 `list_windows` 需要**屏幕录制**权限（只有你在应用菜单里明确选择时才会
 请求）。应用内附带的可执行文件也可以直接当连接器用：
@@ -658,8 +675,7 @@ TextPattern 的控件没有值的回退。
 
 ## 系统要求
 
-- **Linux**：源码可以构建一个无界面的 MCP 服务，用于协议检查；原生桌面操作会返回
-  unsupported/headless 错误。这不是 Linux 桌面自动化。
+- **Linux** 参见 [Linux 桌面版](#linux-桌面版)。
 - **macOS 14+**：macOS 桌面后端的最低版本。release 压缩包是 universal 版本，Apple Silicon
   和 Intel Mac 都能运行。
 - **Windows x86_64 或 ARM64**：Windows 桌面后端。GitHub Releases 为两种架构分别提供原生

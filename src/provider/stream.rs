@@ -88,7 +88,9 @@ impl ModelClient {
     ) -> Result<String> {
         // Only complete() may request a decision based on an image.
         ensure!(content.is_string(), "streamed plans require text");
-        let request = self.chat_request(instructions, content, false, true)?;
+        let request = self
+            .chat_request(instructions, content, false, true)
+            .await?;
         self.read_reply(request, false, sink).await
     }
 

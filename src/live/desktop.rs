@@ -148,7 +148,10 @@ impl Desktop {
                 .map_err(|_| {
                     anyhow::anyhow!("cannot capture window, check Screen Recording permission")
                 })?;
-            #[cfg(target_os = "macos")]
+            #[cfg(target_os = "linux")]
+            let raw = platform::linux::capture_live_window(target.pid, target.id)
+                .map_err(anyhow::Error::msg)?;
+            #[cfg(not(windows))]
             ensure!(
                 raw.view.origin == target.origin && raw.view.region == target.size,
                 "capture geometry changed"
@@ -169,6 +172,8 @@ impl Window for Desktop {
         let path = platform::mac::geometry::proc_path(self.target.pid)?;
         #[cfg(target_os = "windows")]
         let path = platform::windows::window::proc_path(self.target.pid)?;
+        #[cfg(target_os = "linux")]
+        let path = std::fs::read_link(format!("/proc/{}/exe", self.target.pid)).ok()?;
         serde_json::to_string(&(std::env::consts::OS, path, &self.query)).ok()
     }
 
@@ -239,7 +244,7 @@ impl Window for Desktop {
             };
             #[cfg(target_os = "macos")]
             let snapshot = platform::mac::elements::read_live_snapshot(&window, options);
-            #[cfg(windows)]
+            #[cfg(not(target_os = "macos"))]
             let snapshot = platform::ui_tree().read_snapshot(&window, options);
             let Ok(snapshot) = snapshot else {
                 return Controls::default();
@@ -300,6 +305,53 @@ impl Window for Desktop {
     }
     fn dispatched(&mut self) {
         self.guarding_input = self.panel_cancel.is_none();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn apply(&mut self, frame: &Frame, action: &Action, _label: Option<&str>) -> Result<()> {
+        use platform::linux;
+        let Target { pid, id, .. } = self.target;
+        let owner = Some((pid, id));
+        let target = nova::tools::input::InputTarget::Pid(pid);
+        self.check_pointer()?;
+        ensure!(locate(&self.query)? == self.target, "window changed");
+        // XTEST delivers global events. Even a second window of the same
+        // process is an invalid receiver for a window-scoped approval.
+        linux::focus_window(pid, id).map_err(anyhow::Error::msg)?;
+        ensure!(
+            locate(&self.query)? == self.target && linux::active_window() == owner,
+            "focus or window geometry changed"
+        );
+        let input = platform::input();
+        match action {
+            Action::Click { x, y } | Action::Scroll { x, y, .. } => {
+                let (x, y, _, _) = frame
+                    .view
+                    .resolve_strict_region((*x).into(), (*y).into(), 1., 1.)
+                    .map_err(anyhow::Error::msg)?;
+                ensure!(
+                    linux::window_at(x as i32, y as i32) == owner,
+                    "another window may receive this action"
+                );
+                self.check_pointer()?;
+                if let Action::Scroll { lines, .. } = action {
+                    input.scroll_at(x, y, *lines, target)?;
+                } else {
+                    input.left_click_at(x, y, target)?;
+                }
+            }
+            Action::Type { text } => {
+                ensure!(
+                    linux::focused_editable(pid, id),
+                    "no verified editable field in this window"
+                );
+                self.check_pointer()?;
+                ensure!(linux::active_window() == owner, "focus changed");
+                input.type_text(text, target)?;
+            }
+            _ => bail!("expected an input action"),
+        }
+        Ok(())
     }
 
     #[cfg(target_os = "windows")]

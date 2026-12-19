@@ -2,16 +2,15 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-**Let any MCP agent use your real Mac or Windows apps.** Nova is a single Rust
-binary, with no Python runtime, that gives Claude Desktop, Cursor, Codex, Claude
-Code and other MCP clients screenshots, native OCR, keyboard and mouse input,
-clipboard access, window/app control and Accessibility/UIA actions on macOS and
-Windows.
+**Control macOS, Windows and Linux desktops through MCP.** Nova provides
+screenshots, OCR, input, clipboard access, window management and accessibility
+actions. Build the Linux desktop edition from source for X11 control or use
+the native model center and floating chat window on Wayland.
 
 [Releases](https://github.com/bigduu/Nova/releases/latest) · Part of [Bodhi](https://github.com/bigduu/Zenith) · [Bodhi desktop app](https://github.com/bigduu/Bodhi-AI/releases/latest) · [MIT](LICENSE)
 
-- **Your real desktop, not a VM:** macOS 14+ (Apple Silicon and Intel) and
-  Windows x64/ARM64.
+- **Your real desktop, not a VM:** macOS 14+ (Apple Silicon and Intel),
+  Windows x64/ARM64 and Linux X11.
 - **Reads before it clicks:** Accessibility/UIA controls, Apple Vision or
   Windows OCR, and per-window screenshots with zoom. Clicks are given in the
   screenshot's pixel space and mapped back to the screen.
@@ -422,7 +421,28 @@ confirmation, input and status verification. Set `BAMBOO_PORT` for a custom port
 | macOS 14+ (manual) | `nova-v<version>-universal-apple-darwin.tar.gz` from [Releases](https://github.com/bigduu/Nova/releases/latest) |
 | Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
 | Windows ARM64 | `nova-v<version>-aarch64-pc-windows-msvc.zip` |
-| Linux | Desktop control is not supported (headless protocol checks only) |
+| Linux | [Build the GTK desktop edition from source](#linux-desktop) |
+
+### Linux desktop
+
+Use Rust 1.97+, GTK 4.14+ and an active desktop session. On Debian 13 or
+Ubuntu 24.04 run these commands from the Nova source directory.
+
+```sh
+sudo apt install build-essential pkg-config libgtk-4-dev libssl-dev libglib2.0-bin \
+  xdotool xclip libsecret-tools at-spi2-core python3-gi gir1.2-atspi-2.0 tesseract-ocr
+cargo install --locked --path . --features linux-desktop
+nova settings
+nova overlay
+```
+
+- **Model center** runs in a native NSH GTK window. Download, resume or verify model files and select Bamboo or an OpenAI-compatible HTTP endpoint (SSE or JSON). For local inference connect a local server. The Apple silicon inference scripts and voice input are unavailable on Linux. Saving keys requires a D-Bus session and an unlocked Secret Service keyring. You can also configure an environment variable name.
+- **Floating panel** supports dragging, click to expand, Enter to submit and Esc to cancel or fold. Right-click the logo for settings or quit. Ctrl+Enter approves one step and Ctrl+Q quits. Nova requests always-on-top from the X11 window manager.
+- **X11** requires XTEST and an EWMH window manager. Run `nova --selftest` to check capture, windows and pointer. Input uses the foreground desktop. Live rechecks window ownership before input and requires a verified editable field for typing. AT-SPI reads controls and activates buttons via system Python bindings. Install Tesseract language packs for OCR. Preview with `nova live --window "Window title" --local-only "Click Save"`.
+- **Wayland** supports the settings window, chat and browser launch. Global capture and input require a native X11 session, including when XWayland is present. Clipboard access needs `wl-clipboard`. The compositor controls stacking.
+- **Headless servers** can omit the feature. The Docker image still builds without GTK.
+
+### Other platforms
 
 **Homebrew (macOS):**
 
@@ -584,7 +604,7 @@ and tell me which buttons you can see."*
 }
 ```
 
-Windows and Linux headless builds serve ordinary stdio MCP. On macOS, `mcp`
+Windows and Linux builds serve ordinary stdio MCP. On macOS, `mcp`
 only connects to the independent Nova.app, launching it through LaunchServices
 when needed. Install the app separately, open it once, and grant
 **Accessibility** to Nova; **Screen Recording** is needed for capture, OCR, and
@@ -819,9 +839,7 @@ and `ax_read` still return the requested content.
 
 ## Requirements
 
-- **Linux:** the source builds a headless MCP server for protocol checks; native
-  desktop actions return an unsupported/headless error. This is not Linux
-  desktop automation.
+- **Linux** See [Linux desktop](#linux-desktop).
 - **macOS 14+** for the macOS desktop backend. The release archive is universal
   and runs on Apple Silicon and Intel Macs.
 - **Windows x86_64 or ARM64** for the Windows desktop backend. GitHub Releases

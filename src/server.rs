@@ -189,11 +189,22 @@ fn default_view_frame() -> crate::display::view::ViewFrame {
 fn default_view_frame() -> crate::display::view::ViewFrame {
     crate::platform::windows::geometry::display_view_frame()
 }
+#[cfg(all(target_os = "linux", feature = "linux-desktop"))]
+fn default_view_frame() -> crate::display::view::ViewFrame {
+    let (w, h) = crate::platform::linux::display_size().unwrap_or_default();
+    let size = (f64::from(w), f64::from(h));
+    crate::display::view::ViewFrame {
+        origin: (0., 0.),
+        region: size,
+        screenshot: size,
+    }
+}
+
 /// Headless builds have no display to derive a frame from; a degenerate
 /// zero-size frame keeps the math well-defined (see `ViewFrame::to_logical`'s
 /// degenerate-input handling) on the error paths that are all a headless
 /// capture can take.
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 fn default_view_frame() -> crate::display::view::ViewFrame {
     crate::display::view::ViewFrame {
         origin: (0.0, 0.0),
@@ -215,7 +226,11 @@ fn capture_permission_diag() -> String {
 fn capture_permission_diag() -> String {
     "windows: no screen-recording permission concept (GDI/PrintWindow capture)".to_string()
 }
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(all(target_os = "linux", feature = "linux-desktop"))]
+fn capture_permission_diag() -> String {
+    "Linux desktop capture requires a native X11 session and access to DISPLAY".to_string()
+}
+#[cfg(not(nova_desktop))]
 fn capture_permission_diag() -> String {
     "headless build: no desktop backend on this OS (capture always errors)".to_string()
 }
@@ -1110,6 +1125,11 @@ fn click_cached_mark(
         Err(e) => e,
     };
 
+    // AT-SPI can time out after the provider has already invoked a button.
+    // Never retry an uncertain Linux action with a second XTEST click.
+    if cfg!(all(target_os = "linux", feature = "linux-desktop")) {
+        return Err(ax_err);
+    }
     // Coordinate fallback. Remember the cursor so we can put it back, and raise
     // the target app so the click registers on its content rather than just
     // activating the window.
@@ -1162,7 +1182,11 @@ fn semantic_action_route() -> &'static str {
 fn semantic_action_route() -> &'static str {
     "uia"
 }
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(all(target_os = "linux", feature = "linux-desktop"))]
+fn semantic_action_route() -> &'static str {
+    "atspi"
+}
+#[cfg(not(nova_desktop))]
 fn semantic_action_route() -> &'static str {
     "unsupported"
 }
@@ -1958,7 +1982,7 @@ layout, icon, color, image, canvas, or visual verification. Raw coordinates are 
 ACT in this order:
 1. Immediately before acting, run a fresh `ax_read`, then call \
 `ax_activate(snapshot_id, node_id)` on the exact actionable node. It fails closed on a \
-stale generation and reports route=chrome_extension|ax|uia|web_dom|element_center. \
+stale generation and reports route=chrome_extension|ax|uia|atspi|web_dom|element_center. \
 An accepted current actionable token consumes the generation before provider dispatch, so rerun ax_read after any result.
 2. Let ax_activate use its freshly verified element-center fallback when semantic \
 activation is unsupported. For AX-less rendered text, use the center returned by OCR.
@@ -3014,7 +3038,7 @@ impl NovaServer {
                        fallback. Native nodes use the web DOM bridge for scriptable \
                        browser content, native AX/UIA activation otherwise, then a freshly \
                        verified element-center fallback. \
-                       The result reports route=chrome_extension|ax|uia|web_dom|element_center. An accepted \
+                       The result reports route=chrome_extension|ax|uia|atspi|web_dom|element_center. An accepted \
                        current actionable token consumes that generation before provider dispatch, so rerun \
                        ax_read after any result."
     )]
@@ -4689,7 +4713,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(nova_desktop))]
     #[tokio::test]
     async fn ax_read_and_read_ui_alias_share_the_headless_typed_outcome() {
         fn params() -> ReadUiParams {
