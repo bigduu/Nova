@@ -1,5 +1,7 @@
 # Nova
 
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/nova/)
+
 [English](README.md) · [简体中文](README.zh-CN.md)
 
 **Let any MCP agent use your real Mac or Windows apps.** Nova is a single Rust
