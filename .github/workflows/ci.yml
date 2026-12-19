@@ -277,7 +277,7 @@ jobs:
         run: cargo test --test e2e_stdio --test e2e_managed_mcp --test e2e_app_status --test model_center --verbose
 
       - name: Model catalog and download contracts (headless build)
-        run: cargo test --locked --bin nova models::
+        run: "cargo test --locked --bin nova models::"
 
       - name: Application discovery and status fixture contracts (headless build)
         run: cargo test --lib app_ --verbose
