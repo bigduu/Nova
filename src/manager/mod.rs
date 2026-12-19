@@ -56,10 +56,12 @@ pub(crate) fn run(runtime: &Runtime) -> anyhow::Result<()> {
         BACKGROUND.set(runtime.handle().clone()).is_ok(),
         "model center already running"
     );
-    let mut options = platform::AppOptions::default();
-    options.app_id = "com.bigduu.nova.settings".into();
-    options.title = "Nova".into();
-    options.size = (888, 710);
+    let options = platform::AppOptions {
+        app_id: "com.bigduu.nova.settings".into(),
+        title: "Nova".into(),
+        size: (888, 710),
+        ..Default::default()
+    };
     let code = platform::run_app(
         platform::AppSource::Rust(platform::Root::of::<ModelCenter>()),
         options,
