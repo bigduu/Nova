@@ -41,6 +41,9 @@ fn ModelCenter() -> impl IntoElement {
         .default_size(size(px(888.), px(710.)))
         .attributes(attributes)
         .content(move || {
+            // A tray action or a nonactivating Live panel can open a visible
+            // window while macOS leaves keyboard focus in the previous app.
+            desktop::current_window().focus();
             ui::center(
                 controller::Controller::new(BACKGROUND.get().expect("Nova runtime").clone()),
                 zh,
