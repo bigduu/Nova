@@ -32,10 +32,124 @@ macOS/Windows desktop control or model reasoning. The reproduction notes explain
 the `--npx` adapter and isolated browser.
 
 
+## Model center
+
+Choose **Models & Connections** from the Nova menu on Mac or run `nova settings`.
+From the Live field press **⌘ + comma** on Mac or **Ctrl + comma** on Windows.
+The native NSH window manages files and connections directly. It opens without a
+browser or a local HTTP server. Keep the window open during downloads.
+The next Live request uses the saved settings.
+
+- Choose **Bamboo** to follow the default or pin a specific chat model for Nova.
+  Vision still follows Bamboo's separate selection. A missing pin stops the request.
+- Choose an **OpenAI-compatible API** to enter a base URL and model ID or fetch
+  the provider's model list. Local Ollama and LM Studio presets are available.
+  Use HTTPS outside loopback. New keys go into the OS credential store. Enable
+  image sharing separately. **Test connection** sends a short text request.
+  Choose a base URL to append `/chat/completions`, or a full POST URL to use
+  an exact path. The latter requires entering the model ID. **SSE** streams
+  OpenAI Chat Completions events through `[DONE]`. **JSON** requests a single
+  response. **Auto** keeps the existing behavior (streaming chat, JSON probes
+  and decisions). Nova does not retry a request using another response mode.
+- **Local models** includes download, resume, cancel and SHA-256 verification.
+  Installed means the expected files and sizes are present. Click **Verify** for
+  a full hash check. The default directory is `~/.nova/models`. To use another
+  existing directory, set `NOVA_MODELS_DIR` to its absolute path before launch.
+  If a linked drive is offline, Nova stops instead of using the internal drive.
+
+On Apple silicon run `inference/setup-macos.sh` once, then click **Use** on an
+installed model. The next Live request runs locally without Bamboo. **Qwen**
+answers text questions. Start with “Locate” for a local window preview.
+**Dexter** locates controls and **VLX** checks a goal against the foreground
+window. These previews do not click. Whisper handles voice automatically on
+supported builds. The first request reads weights from disk. Nova keeps one
+worker warm for up to ten idle minutes. Selecting a model requires a separate
+action after download. For manual configuration set `type = "on-device"` and
+`model = "qwen"`, `"dexter"` or `"vlx"` under `[backend]`. Local models do not provide
+tool planning for `nova agent`.
+
+Use `nova models list`, `nova models pull dexter`, `nova models verify dexter`
+or `nova models infer dexter --image screenshot.png "Find Search"`.
+
+## Floating desktop assistant (development preview)
+
+Run `nova overlay` or choose **Show / Hide Nova Live** from the Nova.app menu on macOS.
+Drag the orb or logo to move the translucent panel above ordinary windows. Click it
+to expand or collapse. Type in the single-line field and press Enter. Replies appear
+above the field and scroll if needed. Esc stops a turn or collapses an idle panel.
+Close it with ⌘W or Alt+F4.
+
+With the default backend, press Enter once for `Open Chrome` or
+`Open Chrome and search Bing for Hangzhou weather`. Clear launch and public search
+commands run locally without another approval. A search sends the terms to the
+selected engine in your regular Chrome profile and may appear in browser history.
+Specify Google, Baidu or Bing, or let Nova use `NOVA_SEARCH_ENGINE` and then the
+region default (Baidu in China, Google elsewhere). Other window controls still
+require approval.
+
+**Voice input**  On macOS, right-click the logo or press ⌘D in the field. On
+Windows, press Ctrl+D in the field. Speak one request, then pause to send it.
+Esc cancels. Listening stops after at most 20 seconds. Only the final transcript
+is submitted, using the same routing as typed text. Audio stays on the device.
+Allow microphone access when prompted. Windows uses the installed desktop speech
+language. Win+H is also available for system dictation with manual submission.
+
+On Mac, Nova uses on-device Apple speech recognition in the panel language
+(Chinese or English). Enable Dictation and allow Speech Recognition if prompted.
+For offline Whisper, build with `--features local-speech` (requires CMake) and place
+[the multilingual Base Q5_1 model](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-q5_1.bin)
+at `~/.nova/models/whisper/ggml-base-q5_1.bin`. Nova checks its SHA-256 before
+loading it. With that model installed only microphone permission is required.
+
+To interact with a window, switch to the app first, then open the field and try `Click Search`.
+Nova detects the active window and marks the proposed location with a virtual cursor.
+Approve each action with ⌘Enter on macOS or Ctrl+Enter on Windows. Nova rechecks the
+window, frame and named control before dispatch. Editing stops the turn. Stopping
+leaves earlier actions in effect.
+
+On macOS the standalone **✦ Nova Live** status menu hides, restores or quits the
+panel. Hiding stops the current task. Nova.app uses its existing menu. NSH Core
+lays out the shared panel while native fields handle text editing and IME input.
+
+The panel, `nova live` and `nova agent` discover Bamboo at `127.0.0.1:9562` when
+inference is needed. Nova checks the default chat account and model against the
+catalog on each request. Without a saved selection it can use the account's only
+available model. With multiple candidates or a stale selection, set the chat
+default in Bamboo. Only a separately admitted Vision route may receive images.
+Older servers without the defaults endpoint retain their pinned Vision route.
+Exact local button actions work offline.
+
+Nova reads connection changes from `~/.nova/config.toml` on the next request.
+Restart after changing `NOVA_CONFIG` (an absolute path), environment credentials or
+the configured ACP command. Replace the URL and model ID with your service.
+
+```toml
+[backend]
+type = "openai-compatible"
+base_url = "http://127.0.0.1:3425/v1"
+model = "your-model-id"
+api_key_env = "NOVA_API_KEY"
+vision = false
+transport = "auto"  # auto, sse, json
+endpoint = false    # true for a full POST URL
+
+[desktop]
+floating_ball = true
+
+[semantic]
+mode = "auto"
+```
+
+- Use HTTPS or loopback HTTP. Omit `api_key_env` for unauthenticated endpoints. Otherwise name an environment variable ending in `_KEY` or `_TOKEN`, or specify `"keychain"`. Use macOS service `Nova Live` with the URL without a trailing slash as account, or Windows generic credential `Nova Live/<url>`. Keep secrets out of the file.
+- Chat sends entered text. The panel asks before sharing button labels or images for a desktop task. Compatible services can only receive images with `vision = true`. CLI previews can share data too. Use `--local-only` for offline window actions.
+- For Bamboo, replace the full `[backend]` section with just `type = "bamboo"` (loopback port 9562). Use `type = "local"` for offline matching. Bamboo can still use `nova mcp` to operate the desktop.
+- For ACP, replace the backend fields with `type = "acp"`, `command = "/absolute/path/to/agent"` and the appropriate `args = ["--acp"]`. Use an .exe on Windows. Each panel request or `nova acp "Hello"` starts a fresh text session in a temporary workspace. Nova delegates no tools, file or screen access. Only run trusted executables as they retain their own OS permissions.
+- `floating_ball` controls visibility at Nova.app startup only. Set `language = "en"` or `"zh"` under `[desktop]` to override the system language. Semantic modes are `auto`, `shared` and `local`. Auto can reuse a configured Bamboo MiniLM session. Local lookup tries `~/.nova/models/minilm-zh-en-v1`, then `~/.bamboo/models/minilm-zh-en-v1`, then `models/minilm-zh-en-v1` beside the executable.
+
 ## Nova Agent on macOS and Windows (v0.3.3 preview)
 
 Use `nova agent --list-tools` to inspect the local semantic controls and Bamboo's
-published MCP tools. Listing requires a running Bamboo host and skips inference.
+published MCP tools. Listing skips inference. Only the Bamboo backend needs a running host. Other backends list native tools only.
 For example, with a calendar service connected to Bamboo, try
 
 ```sh
@@ -45,8 +159,8 @@ nova agent --mcp-server calendar --execute "List tomorrow's meetings"
 ```
 
 Replace `calendar` with the server ID shown by the listing. The filter excludes
-all other tools, including local controls. Select an admitted DeepSeek V4.1 Flash model in Bamboo Vision, or use
-`--model` to require another exact catalog ID. Planning sends the task, local time, platform and
+all other tools, including local controls. Select the default chat model in Bamboo. Use
+`--model` to require an exact catalog ID. Planning sends the task, local time, platform and
 tool definitions to the model. The default preview stops at the first proposal.
 With `--execute`, review each tool and its arguments before typing `yes`.
 This authorizes both execution and returning the result to the model. Window
@@ -74,7 +188,7 @@ With `--window`, Live selects a route automatically. Omit `--execute` for previe
    `点击“开始”` can select a unique enabled button without contacting Bamboo.
    Preview skips image capture. Execution still checks the window and control
    around each individual confirmation.
-2. **Text planning.** For semantic matching across languages, Bamboo receives
+2. **Text planning.** For semantic matching across languages, the configured provider receives
    the goal, step limit and up to 48 eligible button names. These names may be
    sensitive. The model selects numbered buttons. The text request omits
    screenshots and editable field values. During execution Nova captures the
@@ -269,11 +383,11 @@ status text. When that text is already present, Nova skips input. Without
 a status check, local and text plans only confirm dispatch of the requested
 presses. Move the pointer or press Ctrl-C to stop.
 
-Both text and visual planning use the same account and model selected
-through Bamboo Vision discovery. Configure an OpenAI-compatible account for Magpie (for example
+With Bamboo, text planning uses the default chat model. Visual planning uses the
+model selected through Bamboo Vision discovery. Configure an OpenAI-compatible account for Magpie (for example
 `http://127.0.0.1:3425/v1`), admit the exact gateway ID such as
 `remote-magpie/auto/dashscope.deepseek-v4.1-flash-1214`, and select it
-for Vision. Use `--model` to pin another ID or `account/model`, and
+for Vision. Use `--model` to pin the exact ID or `account/model`, and
 `--port` to change the Bamboo port (9562). DeepSeek Flash requests use
 `reasoning_effort=none`. Actual reasoning depends on the gateway.
 
@@ -398,6 +512,7 @@ unrelated project. The npm package is `@bigduu/nova` (see above).
 | Path | What you get |
 | --- | --- |
 | [Published v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0) (Homebrew and release archives) | Screenshots, `zoom_region`, OCR, numbered marks with `click_mark`, mouse/keyboard input, AX/UIA actions including `ax_read` / `read_ui` / `ax_activate`, `inspect_app`, managed `nova mcp`, Nova.app development preview, optional Chrome DevTools sidecar, consent-based [Chrome bridge](chrome/README.md), windows/apps, clipboard, `batch_actions` (64-step limit + structured failure), `wait`. |
+| [v0.3.5](https://github.com/bigduu/Nova/releases/tag/v0.3.5) | Adds the native NSH model center, verified downloads, local inference, HTTP streaming and voice input in Nova Live. |
 | [v0.3.4](https://github.com/bigduu/Nova/releases/tag/v0.3.4) | Signs plugin release metadata so Bamboo can verify npm updates independently. |
 | [v0.3.3](https://github.com/bigduu/Nova/releases/tag/v0.3.3) | Adds streaming button plans across pages, verified Jiandu routines and a separate Agent verification step without another planning request. |
 | [v0.3.2](https://github.com/bigduu/Nova/releases/tag/v0.3.2) | Adds `nova live` and `nova agent`. Shared semantic matching requires a compatible Bamboo host and a separate MiniLM pack. |

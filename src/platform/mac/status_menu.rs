@@ -27,6 +27,8 @@ struct MenuIvars {
     item: Retained<NSStatusItem>,
     previous: RefCell<Option<Snapshot>>,
     quit: Cell<bool>,
+    toggle_live: Cell<bool>,
+    settings: Cell<bool>,
 }
 
 define_class!(
@@ -50,6 +52,8 @@ define_class!(
                 4 => ivars.controller.request(Permission::ScreenRecording),
                 5 => ivars.controller.open_settings(Permission::ScreenRecording),
                 6 => ivars.quit.set(true),
+                7 => ivars.toggle_live.set(true),
+                8 => ivars.settings.set(true),
                 _ => return,
             }
             self.render();
@@ -143,6 +147,17 @@ impl StatusMenu {
         let request_screen = row("Request Screen Recording…", 4);
         row("Open Screen Recording Settings…", 5);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
+        row("Show / Hide Nova Live", 7);
+        let languages = objc2_foundation::NSLocale::preferredLanguages();
+        let zh = !languages.is_empty() && languages.objectAtIndex(0).to_string().starts_with("zh");
+        row(
+            if zh {
+                "模型与连接…"
+            } else {
+                "Models & Connections…"
+            },
+            8,
+        );
         row("Refresh Status", 1);
         row("After changing a permission, refresh and retry Nova.", 0);
         row("Bodhi can remain open.", 0);
@@ -162,6 +177,8 @@ impl StatusMenu {
             item: item.clone(),
             previous: RefCell::new(None),
             quit: Cell::new(false),
+            toggle_live: Cell::new(false),
+            settings: Cell::new(false),
         });
         // SAFETY: NSObject's init signature is correct; this consumes the
         // allocated instance whose Rust ivars have just been initialized.
@@ -194,7 +211,10 @@ impl Drop for StatusMenu {
 /// The app's only UI lifecycle: start its existing service, keep a failed
 /// service visible for diagnosis, and stop on explicit Quit. A duplicate
 /// instance exits immediately, preserving the existing singleton owner.
-pub fn run(runtime: &tokio::runtime::Runtime) -> Result<()> {
+pub fn run(
+    runtime: &tokio::runtime::Runtime,
+    mut live: impl FnMut(MainThreadMarker, bool, bool),
+) -> Result<()> {
     let mtm = MainThreadMarker::new().context("Nova menu requires the process main thread")?;
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
@@ -216,6 +236,11 @@ pub fn run(runtime: &tokio::runtime::Runtime) -> Result<()> {
             }
             status.set_service(ServiceState::Failed);
         }
+        live(
+            mtm,
+            menu.target.ivars().toggle_live.replace(false),
+            menu.target.ivars().settings.replace(false),
+        );
         menu.target.render();
         cursor.tick();
         super::event_loop::pump_application(&app);

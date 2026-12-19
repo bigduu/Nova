@@ -17,9 +17,11 @@ async fn gated_host(notify: Arc<tokio::sync::Notify>, suffix: &'static str) -> u
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
-        for catalog in [true, false] {
+        for _ in 0..3 {
             let (stream, _) = listener.accept().await.unwrap();
             let mut io = BufReader::new(stream);
+            let mut request_line = String::new();
+            io.read_line(&mut request_line).await.unwrap();
             let mut size = 0;
             loop {
                 let mut line = String::new();
@@ -34,9 +36,15 @@ async fn gated_host(notify: Arc<tokio::sync::Notify>, suffix: &'static str) -> u
             let mut body = vec![0; size];
             io.read_exact(&mut body).await.unwrap();
             let socket = io.get_mut();
-            if catalog {
+            if request_line.starts_with("GET ") {
                 let id = format!("magpie/{MODEL}");
-                let data = json!({"bamboo_vision_model":id,"data":[{"id":id,"owned_by":"magpie"}]});
+                let data = match request_line.split_whitespace().nth(1) {
+                    Some("/api/v1/execute/defaults") => json!({"provider":"magpie","model":MODEL}),
+                    Some("/openai/v1/models") => {
+                        json!({"bamboo_vision_model":id,"data":[{"id":id,"owned_by":"magpie"}]})
+                    }
+                    _ => panic!("Unexpected discovery path"),
+                };
                 socket.write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{data}").as_bytes()).await.unwrap();
                 continue;
             }

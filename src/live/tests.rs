@@ -15,6 +15,8 @@ fn options() -> Options {
     Options {
         window: Some("Test".into()),
         port: None,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        local_model: None,
         model: None,
         stream: false,
         prewarm: false,
@@ -156,7 +158,9 @@ async fn host(replies: Vec<&'static str>) -> (u16, Arc<Mutex<Vec<Value>>>) {
 #[tokio::test]
 async fn pinned_gateway_receives_fresh_frame_after_confirmed_action() {
     let (port, requests) = host(vec![VISION, CLICK, r#"{"action":"done"}"#]).await;
-    assert!(Bamboo::connect(port, Some("other/model")).await.is_err());
+    assert!(ModelClient::connect(port, Some("other/model"))
+        .await
+        .is_err());
     assert!(requests.lock().unwrap().is_empty());
     let mut window = Fake::default();
     session(
@@ -390,7 +394,7 @@ async fn small_delta_is_verification_only_and_can_request_full_context() {
         ..options()
     };
     let (port, requests) = host(vec![r#"{"action":"full"}"#, r#"{"action":"done"}"#, CLICK]).await;
-    let client = Bamboo::connect(port, None).await.unwrap();
+    let client = ModelClient::connect(port, None).await.unwrap();
     let result = client
         .decide(
             &opts,
@@ -859,6 +863,66 @@ async fn rejected_execution_never_uploads_prefetched_frame() {
     let calls = requests.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert!(calls[0]["messages"][1]["content"].is_string());
+}
+
+fn on_device_options(flags: &[&str]) -> Result<Options> {
+    use clap::Parser;
+    let cli = crate::Cli::try_parse_from(
+        ["nova", "live"]
+            .into_iter()
+            .chain(flags.iter().copied())
+            .chain(["task"]),
+    )
+    .unwrap();
+    let Some(crate::Commands::Live(mut opts)) = cli.command else {
+        unreachable!()
+    };
+    opts.configure_backend(Backend::OnDevice {
+        model: "qwen".into(),
+    })?;
+    assert!(opts.local_only);
+    assert_eq!(opts.shared_port()?, None);
+    Ok(opts)
+}
+
+#[tokio::test]
+async fn on_device_disables_shared_matching_and_remote_planning() {
+    let (port, calls) = host(vec![]).await;
+    let mut opts = on_device_options(&["--window", "Demo", "--stream"]).unwrap();
+    opts.port = Some(port);
+    let mut window = Fake::default();
+    assert!(session(&opts, &mut window, tokio::io::empty())
+        .await
+        .is_err());
+    assert!(calls.lock().unwrap().is_empty());
+    assert_eq!(window.inputs, 0);
+    for flags in [
+        &[][..],
+        &["--window", "Demo", "--match", "--shared"],
+        &["--window", "Demo", "--model", MODEL],
+        &["--window", "Demo", "--port", "9562"],
+        &["--window", "Demo", "--vision", "--execute"],
+    ] {
+        assert!(on_device_options(flags).is_err());
+    }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn on_device_model_defaults_to_preview_and_respects_explicit_offline_modes() {
+    for (flags, expected) in [
+        (&[][..], Some("qwen")),
+        (&["--vision"], Some("qwen")),
+        (&["--local-model", "dexter"], Some("dexter")),
+        (&["--execute"], None),
+        (&["--ocr"], None),
+        (&["--match"], None),
+        (&["--expect", "Done"], None),
+    ] {
+        let args = [&["--window", "Demo"][..], flags].concat();
+        let opts = on_device_options(&args).unwrap();
+        assert_eq!(opts.local_model.as_deref(), expected);
+    }
 }
 
 #[test]

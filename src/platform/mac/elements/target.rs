@@ -160,6 +160,25 @@ fn dictionary_number(
         .and_then(|number| number.to_i64())
 }
 
+/// Capture only a stable identity, without screen pixels, window titles or AX.
+pub fn active_window_id(pid: i32) -> Option<u64> {
+    let ids = create_window_list(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID,
+    )?;
+    let descriptions = create_description_from_array(ids)?;
+    for d in &descriptions {
+        if dictionary_number(&d, "kCGWindowOwnerPID") == Some(pid.into())
+            && dictionary_number(&d, "kCGWindowLayer") == Some(0)
+        {
+            return dictionary_number(&d, "kCGWindowNumber")
+                .and_then(|id| u64::try_from(id).ok())
+                .filter(|id| *id > 0);
+        }
+    }
+    None
+}
+
 /// Pixel-free CoreGraphics window metadata is the independent global anchor
 /// for AX providers that report a window subtree in view-local coordinates.
 /// This does not call ScreenCaptureKit or copy any pixels. If metadata is

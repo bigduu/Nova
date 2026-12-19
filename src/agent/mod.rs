@@ -2,7 +2,10 @@
 #[cfg(test)]
 mod tests;
 mod tools;
-use crate::bamboo::Bamboo;
+use crate::{
+    config::{self, Backend},
+    provider::ModelClient,
+};
 use anyhow::{bail, ensure, Context, Result};
 use clap::Args;
 use serde::Deserialize;
@@ -14,9 +17,9 @@ use tools::{Tool, Tools};
 #[derive(Debug, Args)]
 pub struct Options {
     /// Loopback Bamboo HTTP port.
-    #[arg(long, default_value_t=9562,value_parser=clap::value_parser!(u16).range(1..))]
-    port: u16,
-    /// Exact model or account/model. Defaults to Bamboo's DS V4.1 Flash.
+    #[arg(long,value_parser=clap::value_parser!(u16).range(1..))]
+    port: Option<u16>,
+    /// Exact model or account/model. Defaults to Bamboo's selected chat model.
     #[arg(long)]
     model: Option<String>,
     /// List tools without invoking a model or executing a tool.
@@ -187,7 +190,18 @@ async fn session_with(
     mut approval: impl AsyncBufRead + Unpin,
     mut dispatch: impl AsyncFnMut(&Tools, &Tool, Map<String, Value>) -> Result<String>,
 ) -> Result<()> {
-    let tools = Tools::new(opts.port).await?;
+    let backend = config::load()?.backend;
+    let bamboo = matches!(backend, Backend::Bamboo { .. });
+    ensure!(
+        bamboo || opts.port.is_none(),
+        "--port requires the Bamboo backend"
+    );
+    ensure!(
+        bamboo || opts.mcp_server.is_none(),
+        "--mcp-server requires the Bamboo backend"
+    );
+    let port = opts.port.unwrap_or(9562);
+    let tools = Tools::new(bamboo.then_some(port)).await?;
     let discover = || tools.discover(opts.mcp_server.as_deref());
     let mut catalog = discover().await?;
     if opts.list_tools {
@@ -207,8 +221,11 @@ async fn session_with(
         "invalid goal"
     );
     ensure!(!catalog.is_empty(), "no matching tools");
-    eprintln!("Sending task, local time and tool definitions to Bamboo for planning.");
-    let model = Bamboo::connect(opts.port, opts.model.as_deref()).await?;
+    let model = ModelClient::from_backend(backend, port, opts.model.as_deref()).await?;
+    eprintln!(
+        "Sending task, local time and tool definitions to {} for planning.",
+        model.name()
+    );
     let mut history = Vec::<Value>::new();
     let mut last_read: Option<Tool> = None;
     let mut pending_read: Option<Verification> = None;
@@ -296,7 +313,10 @@ async fn session_with(
             eprintln!("Preview only. No tool executed.");
             return Ok(());
         }
-        eprintln!("Type yes to execute and share the result with Bamboo and its model, or press Return to stop.");
+        eprintln!(
+            "Type yes to execute and share the result with {}, or press Return to stop.",
+            model.name()
+        );
         let mut answer = String::new();
         approval.read_line(&mut answer).await?;
         ensure!(answer.trim() == "yes", "cancelled");

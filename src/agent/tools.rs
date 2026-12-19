@@ -1,4 +1,4 @@
-use crate::bamboo::Host;
+use crate::provider::Host;
 use anyhow::{ensure, Context, Result};
 use nova::server::NovaServer;
 use rmcp::{
@@ -27,14 +27,14 @@ impl Tool {
 // Retain one MCP session throughout the task. AX/UIA snapshot tokens are
 // session-local and must never be carried over to a fresh NovaServer.
 pub(super) struct Tools {
-    host: Host,
+    host: Option<Host>,
     client: RunningService<RoleClient, ()>,
     _server: RunningService<RoleServer, NovaServer>,
     local: Vec<Tool>,
 }
 
 impl Tools {
-    pub async fn new(port: u16) -> Result<Self> {
+    pub async fn new(port: Option<u16>) -> Result<Self> {
         let (a, b) = tokio::io::duplex(65536);
         let (client, server) = tokio::join!(().serve(a), NovaServer::new().serve(b));
         let client = client?;
@@ -59,7 +59,7 @@ impl Tools {
             }
         }
         Ok(Self {
-            host: Host::new(port)?,
+            host: port.map(Host::new).transpose()?,
             client,
             _server: server?,
             local,
@@ -71,7 +71,10 @@ impl Tools {
         struct Catalog {
             tools: Vec<Tool>,
         }
-        let catalog: Catalog = serde_json::from_value(self.host.tools().await?)?;
+        let catalog: Catalog = match &self.host {
+            Some(host) => serde_json::from_value(host.tools().await?)?,
+            None => Catalog { tools: Vec::new() },
+        };
         let mut tools = if filter.is_none() {
             self.local.clone()
         } else {
@@ -108,7 +111,12 @@ impl Tools {
                 self.discover(Some(&tool.server_id)).await?.contains(tool),
                 "tool changed after planning"
             );
-            return self.host.execute(&tool.alias, &args).await;
+            return self
+                .host
+                .as_ref()
+                .context("missing Bamboo tool host")?
+                .execute(&tool.alias, &args)
+                .await;
         }
         let result = self
             .client

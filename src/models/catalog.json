@@ -1,0 +1,355 @@
+[
+  {
+    "id": "dexter",
+    "repo": "SteelmanLabs/Dexter-1-0.8B",
+    "revision": "145b45ae6225c1623f0da38c93705b7cb0a6a4c6",
+    "files": [
+      {
+        "path": ".gitattributes",
+        "bytes": 1580,
+        "sha256": "2159b96f67a348657f1224be06c151b4a3202ad865cbb4723a61f1f49baa736f"
+      },
+      {
+        "path": "LICENSE",
+        "bytes": 11358,
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      {
+        "path": "README.md",
+        "bytes": 3593,
+        "sha256": "d65529970d0a7507dd0a8b8768c2c5263d79ebe4ea1f759baedf93189113d765"
+      },
+      {
+        "path": "config.json",
+        "bytes": 26,
+        "sha256": "8adea425017f5883b9a8ea1471edf623332891faf003e018a4356bdaed88d53f"
+      },
+      {
+        "path": "model_settings.json",
+        "bytes": 308,
+        "sha256": "a8abcd35b70e40b2e25e99161fe21b9371439e6bf3884f3da1583630d0384d09"
+      },
+      {
+        "path": "pretrained_model/config.json",
+        "bytes": 883,
+        "sha256": "95caed4e8ce6f4f0ffd008975ebe009c558ef317a85d4a817bb670e5d35fa63e"
+      },
+      {
+        "path": "pretrained_model/model.safetensors",
+        "bytes": 4433456944,
+        "sha256": "55ba0e092d13f1369c4c2966d5d9c35be05011b38d0451a3bd19b5839fa13639"
+      },
+      {
+        "path": "pretrained_model/policy_preprocessor_step_5_normalizer_processor.safetensors",
+        "bytes": 368,
+        "sha256": "3f72decee9d0bb0ae2d22153de5542b74efdc28b8c1eadd04c51876bf231101c"
+      },
+      {
+        "path": "processor/chat_template.jinja",
+        "bytes": 7755,
+        "sha256": "273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80"
+      },
+      {
+        "path": "processor/config.json",
+        "bytes": 2584,
+        "sha256": "84670ee6ab7185bc4b4fe7a65a9d4fc86ea7196ec994b26fc6102b19887cca93"
+      },
+      {
+        "path": "processor/merges.txt",
+        "bytes": 3353259,
+        "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"
+      },
+      {
+        "path": "processor/preprocessor_config.json",
+        "bytes": 390,
+        "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
+      },
+      {
+        "path": "processor/tokenizer.json",
+        "bytes": 12807982,
+        "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+      },
+      {
+        "path": "processor/tokenizer_config.json",
+        "bytes": 16709,
+        "sha256": "49e2b6e395f959f077f1e992b338919c0d4a9732fc6e613995e06557f843500c"
+      },
+      {
+        "path": "processor/video_preprocessor_config.json",
+        "bytes": 385,
+        "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"
+      },
+      {
+        "path": "processor/vocab.json",
+        "bytes": 6722759,
+        "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"
+      }
+    ]
+  },
+  {
+    "id": "vlx",
+    "repo": "omlab/VLX-Decide-1.0-2B",
+    "revision": "722d3d681936bdd8c662fde74d673a9407034d73",
+    "files": [
+      {
+        "path": ".gitattributes",
+        "bytes": 1570,
+        "sha256": "34448b82c17d60fec9b65b1f093c115ddbaadc04beb1b0140b6bfed2e012a930"
+      },
+      {
+        "path": "LICENSE",
+        "bytes": 12908,
+        "sha256": "06107eb553776cbdc4d38ee73e595f7053448d0c61e633511768e58e0e2b1e29"
+      },
+      {
+        "path": "MODEL_MANIFEST.json",
+        "bytes": 4764,
+        "sha256": "dc05530c2277c8f0191f79294635ce74f37a1e6a287dad47433b8363985ce84c"
+      },
+      {
+        "path": "NOTICE",
+        "bytes": 234,
+        "sha256": "75750db61ebd5722f6a8d6c1cb829367fc9fa70cdf3ecf37774a35631763f909"
+      },
+      {
+        "path": "README.md",
+        "bytes": 21360,
+        "sha256": "f5def5d063728fe5ad14763bf347fdfef431526f00dea5a0754908caec92a315"
+      },
+      {
+        "path": "chat_template.jinja",
+        "bytes": 7755,
+        "sha256": "273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80"
+      },
+      {
+        "path": "config.json",
+        "bytes": 3856,
+        "sha256": "020953e4be586ab6c49eed6f4c1d4edd3105678a3d8f376a516d74c29b650ddb"
+      },
+      {
+        "path": "configuration_vlx_decide.py",
+        "bytes": 225,
+        "sha256": "a995a9fc54c2b8a6b3ff2ee6089e7be52cbdd46d9c37771f5327e2a5cb82de81"
+      },
+      {
+        "path": "decision_config.json",
+        "bytes": 5611,
+        "sha256": "11cd155e1259f65237ea93fbf200bdc9e3a1d69a0e34ddce8ebe95a8e4cbcabb"
+      },
+      {
+        "path": "merges.txt",
+        "bytes": 3353259,
+        "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"
+      },
+      {
+        "path": "model.safetensors",
+        "bytes": 4426555160,
+        "sha256": "f82f523212104a75b9a71d771154c4e4490a66d3e347e5a6bf2d2a23bf58e5ec"
+      },
+      {
+        "path": "modeling_vlx_decide.py",
+        "bytes": 2412,
+        "sha256": "6f4b805f7f1561a53af9e20e89e19600a20e6fcdc6ddf414e888420c9756e97b"
+      },
+      {
+        "path": "pointer.safetensors",
+        "bytes": 4194532,
+        "sha256": "6f16fdb6a71fafbac0eb86fef37113044f51c50700acba02e5ea2a94126e0545"
+      },
+      {
+        "path": "preprocessor_config.json",
+        "bytes": 390,
+        "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
+      },
+      {
+        "path": "readout.safetensors",
+        "bytes": 2089040,
+        "sha256": "2b3d354d1cc791feef3531b0e583bd14c644e8ba75d88b94012532e71ebfa8e6"
+      },
+      {
+        "path": "requirements.txt",
+        "bytes": 340,
+        "sha256": "c2b6e9447c94ae7e61c2b56aba84f36820e87b8cc2d88d8c650a48d7fe4e52f7"
+      },
+      {
+        "path": "tokenizer.json",
+        "bytes": 12807982,
+        "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+      },
+      {
+        "path": "tokenizer_config.json",
+        "bytes": 16709,
+        "sha256": "49e2b6e395f959f077f1e992b338919c0d4a9732fc6e613995e06557f843500c"
+      },
+      {
+        "path": "video_preprocessor_config.json",
+        "bytes": 385,
+        "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"
+      },
+      {
+        "path": "vlx_decide/__init__.py",
+        "bytes": 1977,
+        "sha256": "edeaefe23f3d6e6c7c060f5798a9cb19fe492c58fbe65a95629dd1bbbe8f1d80"
+      },
+      {
+        "path": "vlx_decide/compat/__init__.py",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "vlx_decide/compat/core_fast.py",
+        "bytes": 22449,
+        "sha256": "ff04f41f3556eb7e79f9403eabb5969bb9fe6ebca09a5ba2e343bfcd882c0980"
+      },
+      {
+        "path": "vlx_decide/compat/core_format.py",
+        "bytes": 4903,
+        "sha256": "fc653007a5b2cea1d53205cd6edb34a60b30b14cd14c8ca3fb8759476075d2ea"
+      },
+      {
+        "path": "vlx_decide/compat/core_kernels.py",
+        "bytes": 16140,
+        "sha256": "6b700033f22b731cf00a1d718ba72865cd3d9ceedf3ebb85100f0859a0448a36"
+      },
+      {
+        "path": "vlx_decide/compat/core_runtime.py",
+        "bytes": 88990,
+        "sha256": "ab3d08ad5450e0f1c69f492af7ca0d6aa6ca020536bb17307300283ee1a54e10"
+      },
+      {
+        "path": "vlx_decide/contract.py",
+        "bytes": 6461,
+        "sha256": "186dbeb0af5969e09c2200d9f300a90e21c10da77ed747aedcaa405e088e3344"
+      },
+      {
+        "path": "vlx_decide/data.py",
+        "bytes": 26032,
+        "sha256": "5b3ddcd1ddb41721a94134ddc03aa6bd7af704a0c04cfb629ecfe1804969cb76"
+      },
+      {
+        "path": "vlx_decide/http.py",
+        "bytes": 4503,
+        "sha256": "2050710e2fe896bbbfa485310e01b04a0c7143bf604f7b39aee048da3bab6aa6"
+      },
+      {
+        "path": "vlx_decide/inference.py",
+        "bytes": 6774,
+        "sha256": "5cd005f7fd36fbc22580678693a12b215c90b000785222f3016eebb3d5d4fa7d"
+      },
+      {
+        "path": "vlx_decide/model.py",
+        "bytes": 17717,
+        "sha256": "41941e970d0611a44e65f5d4ceb76536f3b7b540237e419c649043385c58db77"
+      },
+      {
+        "path": "vlx_decide/multimodal.py",
+        "bytes": 25959,
+        "sha256": "1e78973e3cb40adb49089db967b7c178be7da5e4cb163ce7b3de72f8c333275a"
+      },
+      {
+        "path": "vlx_decide_runtime.py",
+        "bytes": 107,
+        "sha256": "b9f634616526002ab15e759f61d5e080a569b7370f2cab39599a96d2706a741d"
+      },
+      {
+        "path": "vlx_decide_server.py",
+        "bytes": 1377,
+        "sha256": "7035beb0a3f003426aa2d57ff9b375d6ae94da37d8a26b0c33815a33857d74d6"
+      },
+      {
+        "path": "vocab.json",
+        "bytes": 6722759,
+        "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"
+      }
+    ]
+  },
+  {
+    "id": "qwen",
+    "repo": "Qwen/Qwen3.5-4B",
+    "revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+    "files": [
+      {
+        "path": ".gitattributes",
+        "bytes": 1570,
+        "sha256": "34448b82c17d60fec9b65b1f093c115ddbaadc04beb1b0140b6bfed2e012a930"
+      },
+      {
+        "path": "LICENSE",
+        "bytes": 11544,
+        "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"
+      },
+      {
+        "path": "README.md",
+        "bytes": 77661,
+        "sha256": "1406be1b6b8fd8a6545870da516912804756593628a1d0fb0a7965211e82a7bb"
+      },
+      {
+        "path": "chat_template.jinja",
+        "bytes": 7756,
+        "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+      },
+      {
+        "path": "config.json",
+        "bytes": 3161,
+        "sha256": "ddc63e1c717afa86c865bb5e01313d89d72bb53b97ad4a8a03ba8510c0621670"
+      },
+      {
+        "path": "merges.txt",
+        "bytes": 3353259,
+        "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"
+      },
+      {
+        "path": "model.safetensors-00001-of-00002.safetensors",
+        "bytes": 5329398688,
+        "sha256": "26a93f066e1916adb13453dae5a0c707c0fbc71299ed98779571a907b8e74c61"
+      },
+      {
+        "path": "model.safetensors-00002-of-00002.safetensors",
+        "bytes": 3990429408,
+        "sha256": "cb544bd9bfae93dc59b0f22b292f5933573854a7f9b97835c67060d7d910e188"
+      },
+      {
+        "path": "model.safetensors.index.json",
+        "bytes": 76196,
+        "sha256": "cf3f798ee02ba45f9622aa8892a47369ab667d0afbf154ee7c2212de42e6302d"
+      },
+      {
+        "path": "preprocessor_config.json",
+        "bytes": 390,
+        "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
+      },
+      {
+        "path": "tokenizer.json",
+        "bytes": 12807982,
+        "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+      },
+      {
+        "path": "tokenizer_config.json",
+        "bytes": 16710,
+        "sha256": "316230d6a809701f4db5ea8f8fc862bc3a6f3229c937c174e674ff3ca0a64ac8"
+      },
+      {
+        "path": "video_preprocessor_config.json",
+        "bytes": 385,
+        "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"
+      },
+      {
+        "path": "vocab.json",
+        "bytes": 6722759,
+        "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"
+      }
+    ]
+  },
+  {
+    "id": "whisper",
+    "repo": "ggerganov/whisper.cpp",
+    "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+    "files": [
+      {
+        "path": "ggml-base-q5_1.bin",
+        "bytes": 59707625,
+        "sha256": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"
+      }
+    ]
+  }
+]

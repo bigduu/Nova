@@ -78,6 +78,8 @@ pub(super) struct Desktop {
     query: String,
     target: Target,
     pub pointer: Pointer,
+    panel_cancel: Option<tokio_util::sync::CancellationToken>,
+    guarding_input: bool,
     #[cfg(target_os = "macos")]
     first_observation: bool,
 }
@@ -92,9 +94,44 @@ impl Desktop {
             query,
             target,
             pointer: Pointer(platform::input().cursor_position()?),
+            panel_cancel: None,
+            guarding_input: true,
             #[cfg(target_os = "macos")]
             first_observation: true,
         })
+    }
+
+    pub fn title(&self) -> &str {
+        &self.query
+    }
+    pub async fn panel(
+        pid: i32,
+        id: u64,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<Self> {
+        ensure!(
+            pid > 0 && id > 0 && pid != std::process::id() as i32,
+            "invalid desktop selection"
+        );
+        let title = tokio::task::spawn_blocking(move || {
+            let windows = platform::window_manager()
+                .list_windows()
+                .map_err(anyhow::Error::msg)?;
+            let selected = windows
+                .into_iter()
+                .find(|w| w.is_visible && w.pid == pid && w.id == id && !w.title.trim().is_empty())
+                .context("the previous window is no longer available")?;
+            Ok::<_, anyhow::Error>(selected.title)
+        })
+        .await??;
+        let mut desktop = Self::new(title).await?;
+        ensure!(
+            desktop.target.id == id && desktop.target.pid == pid,
+            "desktop selection changed"
+        );
+        desktop.panel_cancel = Some(cancel);
+        desktop.guarding_input = false;
+        Ok(desktop)
     }
 
     async fn capture(&self) -> Result<Frame> {
@@ -200,7 +237,11 @@ impl Window for Desktop {
                 max_chars: 8192,
                 deadline: std::time::Instant::now() + Duration::from_millis(350),
             };
-            let Ok(snapshot) = platform::ui_tree().read_snapshot(&window, options) else {
+            #[cfg(target_os = "macos")]
+            let snapshot = platform::mac::elements::read_live_snapshot(&window, options);
+            #[cfg(windows)]
+            let snapshot = platform::ui_tree().read_snapshot(&window, options);
+            let Ok(snapshot) = snapshot else {
                 return Controls::default();
             };
             let mut controls = Controls {
@@ -240,7 +281,25 @@ impl Window for Desktop {
     }
 
     fn check_pointer(&self) -> Result<()> {
-        self.pointer.check()
+        ensure!(
+            !self.panel_cancel.as_ref().is_some_and(|c| c.is_cancelled()),
+            "cancelled"
+        );
+        if self.guarding_input {
+            self.pointer.check()?;
+        }
+        Ok(())
+    }
+
+    // Allow the user to reach the panel. A new guard starts on explicit
+    // approval, before the mandatory frame, control and ownership rechecks.
+    fn approved(&mut self) -> Result<()> {
+        self.pointer = Pointer(platform::input().cursor_position()?);
+        self.guarding_input = true;
+        self.check_pointer()
+    }
+    fn dispatched(&mut self) {
+        self.guarding_input = self.panel_cancel.is_none();
     }
 
     #[cfg(target_os = "windows")]

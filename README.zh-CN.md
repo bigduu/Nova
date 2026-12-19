@@ -26,10 +26,103 @@
 真实的 MCP 调用）。它在 Linux 上录制，因此不代表 macOS/Windows 原生桌面操作，不包含模型
 推理，也不是发布版二进制。复现说明里解释了 `--npx` 适配器和隔离浏览器的用法。
 
+## 模型中心
+
+在 Mac 状态栏的 Nova 菜单选择**模型与连接**，也可以运行 `nova settings`。
+在悬浮框中，Mac 按 **⌘ + 逗号**，Windows 按 **Ctrl + 逗号**。
+模型中心使用独立的 NSH 原生窗口，直接管理模型和连接，无需浏览器或本地 HTTP 服务。
+下载时请保持窗口开启。保存的设置会在下次向 Nova Live 提交指令时生效。
+
+- 选择 **Bamboo** 可以跟随默认对话模型，也可以单独为 Nova 指定模型。指定的模型不可用时会停止请求。
+  视觉模型仍由 Bamboo 独立管理。
+- 选择 **OpenAI 兼容接口** 后可以填写地址和模型 ID，也可以获取模型列表。窗口提供 Ollama、
+  LM Studio 等本机地址。远程地址须使用 HTTPS。新密钥存入系统凭据库。发送图像需要另行开启，
+  测试连接只会发送一条简短的文本请求。基础地址会自动追加 /chat/completions，
+  完整 POST 地址按原路径调用，需要手动填写模型 ID。SSE 流式接收 OpenAI Chat Completions
+  事件，直到 [DONE]。JSON 一次返回。自动模式沿用原有行为，对话流式输出，测试和决策用 JSON。
+  Nova 不会切换响应方式重试同一个请求。
+- **本地模型**支持下载、取消、断点续传和 SHA-256 校验。已安装表示文件和大小符合预期，
+  点击校验会检查全部文件的哈希值。默认目录为 `~/.nova/models`，也可以在启动前将
+  `NOVA_MODELS_DIR` 设为现有目录的绝对路径。已链接的外置磁盘离线时会停止下载。
+
+在 Apple 芯片 Mac 上首次运行 `inference/setup-macos.sh` 安装推理环境。下载后点模型右侧的**使用**，
+下次在悬浮框输入时直接在本机推理，无需连接 Bamboo。**Qwen** 支持文字问答，以「定位」开头可查看当前窗口。
+**Dexter** 定位控件，**VLX** 判断当前窗口中的任务是否完成。视觉预览不会点击。支持 Whisper 的版本会自动使用它转写语音。
+首次使用需从磁盘加载权重，Nova 会保留一个推理进程，空闲十分钟释放。手动配置时在 `[backend]` 下填
+`type = "on-device"`，将 model 设为 "qwen"、"dexter" 或 "vlx"。这些模型不提供 `nova agent` 工具规划。
+
+命令行也支持 `nova models list`、`nova models pull dexter`、`nova models verify dexter`
+和 `nova models infer dexter --image screenshot.png "找到搜索按钮"`。
+
+## 桌面浮窗（开发预览）
+
+运行 `nova overlay`，或在 macOS 的 Nova.app 菜单中选择 **Show / Hide Nova Live**。
+拖动小球或左侧 Logo 移动浮窗，单击切换收起和展开。浮窗在普通应用上方，展开时只有
+Logo 和一行输入框。按回车提交，回答显示在上方，长回答可以滚动。按 Esc 停止，
+空闲时按 Esc 收起。用 ⌘W 或 Alt+F4 关闭浮窗。
+
+使用默认后端时，输入 `打开 Chrome` 或 `打开 Chrome，然后用 Google 搜索杭州天气` 并回车即可。
+明确的启动和公开搜索指令在本机直接处理，无需再次确认。搜索会在常用的 Chrome 配置中打开，
+将关键词交给所选搜索引擎，可能留下浏览记录。可以指定百度、Google 或 Bing。未指定时优先使用
+`NOVA_SEARCH_ENGINE`，否则按系统地区选择（中国用百度，其他地区用 Google）。
+
+**语音输入**　在 Mac 上右键点击小球或在输入框按 ⌘D，Windows 在输入框按 Ctrl+D。
+说完一句并停顿，Nova 就会发送，按 Esc 可取消。每次最多听 20 秒。音频只在本机处理，
+识别完成的文字与键盘输入走相同流程。首次使用请允许麦克风访问。Windows 使用已安装的
+系统语音语言，也可以按 Win+H 听写后手动回车。
+
+Mac 默认使用与浮窗语言对应的本机听写（中文或英文），请按系统提示开启听写并允许语音识别。
+如需离线 Whisper，可安装 CMake 后用 `--features local-speech` 构建，并把
+[多语言 Base Q5_1 模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-q5_1.bin)
+放到 `~/.nova/models/whisper/ggml-base-q5_1.bin`。Nova 会在加载前校验 SHA-256。
+模型就位后只需麦克风权限。
+
+要操作窗口里的控件，先切到该应用，再打开输入框，例如输入 `点击“搜索”`。Nova 自动识别前台窗口，
+显示虚拟光标。每次操作都需按 ⌘回车（Windows 为 Ctrl+Enter）确认。修改指令会停止当前任务。
+Nova 在确认后再次核对窗口、画面和控件。停止不会撤销已发出的操作。
+
+独立运行时，macOS 状态栏的 **✦ Nova Live** 菜单可以隐藏、恢复或退出浮窗。
+隐藏会停止当前操作。常驻 Nova.app 沿用已有菜单。两端通过 NSH Core 计算浮窗布局，
+由系统原生控件处理文本编辑和输入法。
+
+无需重复配置模型。浮窗、`nova live` 和 `nova agent` 需要推理时，会向本机
+`127.0.0.1:9562` 的 Bamboo 查询默认聊天账号和模型，并与可用模型目录核对。
+默认账号未指定模型时，仅在该账号只有一个可用模型时自动选用。有多个候选或所选模型
+不可用时，请在 Bamboo 设置默认聊天模型。下一次请求会重新查询。只有 Bamboo 明确授权
+的视觉模型可以接收截图。旧版不提供默认设置接口时，沿用已授权的视觉模型。
+不需要推理的精确按钮点击可离线使用。
+
+保存在 `~/.nova/config.toml` 的连接设置会在下次请求时生效。
+修改 `NOVA_CONFIG` 指向的绝对路径、环境变量密钥或 ACP 命令后请重启。
+以下示例直连兼容 OpenAI 的服务，请替换地址和模型 ID。
+
+```toml
+[backend]
+type = "openai-compatible"
+base_url = "http://127.0.0.1:3425/v1"
+model = "your-model-id"
+api_key_env = "NOVA_API_KEY"
+vision = false
+transport = "auto"  # auto、sse 或 json
+endpoint = false    # 完整 POST 地址填 true
+
+[desktop]
+floating_ball = true
+
+[semantic]
+mode = "auto"
+```
+
+- 只允许 HTTPS 或本机回环 HTTP。无需鉴权时删掉 `api_key_env`。需鉴权时指定以 `_KEY` 或 `_TOKEN` 结尾的环境变量名，或填 `"keychain"`。macOS 使用服务 `Nova Live`，账户为去掉尾部斜杠的地址。Windows 使用通用凭据 `Nova Live/<地址>`。请勿把密钥写进配置文件。
+- 问答将文本交给模型。浮窗需要发送按钮名或窗口图时会先征求本次任务授权。兼容服务只在 `vision = true` 时能接收截图。命令行预览也可能发送数据，离线执行请使用 `--local-only`。
+- 使用 Bamboo 时将整个 `[backend]` 替换为仅含 `type = "bamboo"` 的配置，默认连接本机 9562 端口。仅本机匹配用 `type = "local"`。Bamboo 仍可通过 `nova mcp` 操作桌面。
+- 使用 ACP 时将 `[backend]` 替换为 `type = "acp"`、`command = "/absolute/path/to/agent"` 和 `args = ["--acp"]`，按实际程序修改。Windows 需使用 .exe。浮窗或 `nova acp "你好"` 每次启动一个独立文本会话。Nova 使用临时工作目录，不授予工具、文件或屏幕访问。程序自身仍有系统权限，请仅使用可信程序。
+- `floating_ball` 只控制 Nova.app 启动时是否显示浮窗。可在 `[desktop]` 添加 `language = "zh"` 或 `"en"` 覆盖系统语言。语义匹配支持 `auto`、`shared` 和 `local`。自动模式可复用已配置的 Bamboo MiniLM 会话。本地模型依次从 `~/.nova/models/minilm-zh-en-v1`、`~/.bamboo/models/minilm-zh-en-v1` 和程序旁的 `models/minilm-zh-en-v1` 查找。
+
 ## Nova Agent（macOS 和 Windows v0.3.3 预览）
 
 运行 `nova agent --list-tools` 查看本机语义操作和 Bamboo 已发布的 MCP 工具。
-列出工具需要启动 Bamboo，无需调用模型。接入日历服务后可以尝试以下指令。
+只有使用 Bamboo 后端时才需要启动 Bamboo，其他后端只列出原生工具。列出工具无需调用模型。接入日历服务后可以尝试以下指令。
 
 ```sh
 nova agent "明天有哪些会议？"
@@ -38,7 +131,7 @@ nova agent --mcp-server calendar --execute "List tomorrow's meetings"
 ```
 
 把 `calendar` 换成列表里的服务 ID。指定服务后只使用该服务的工具，本机操作也会排除。
-在 Bamboo 视觉模型中选择已启用的 DeepSeek V4.1 Flash，或用 `--model` 指定确切模型 ID。
+在 Bamboo 中设置默认聊天模型，可用 `--model` 固定模型 ID。
 规划会把目标、本机时间、平台和工具定义发给模型，默认只预览第一步。
 加 `--execute` 后，每次输入 `yes` 都会授权执行该步并向模型回传结果，直接回车可拒绝。
 窗口标题、日程等内容可能包含隐私。只接入可信服务，部分 MCP 工具能修改数据。
@@ -57,7 +150,7 @@ Bamboo 源码版本，旧版本可能列得出工具，执行时返回 HTTP 404�
 
 1. **本地匹配**。完整指令如 `点击“开始”` 或 `click Start Demo` 命中唯一可用按钮时，
    直接在本机规划。预览无需截图。执行前后仍核对窗口和控件，每次输入都需确认。
-2. **文本规划**。需要语义理解时，Bamboo 收到任务、步骤上限和最多 48 个可用按钮名。
+2. **文本规划**。需要语义理解时，所配置的模型服务收到任务、步骤上限和最多 48 个可用按钮名。
    模型按编号跨语言选择按钮，文本请求不含截图或输入框内容。按钮名本身可能包含隐私。
    执行模式会在等待文本响应时同步在本机截取确认前的画面。
 3. **视觉规划**。没有可用按钮名、模型明确需要看图，或本地无法核验指定状态时，
@@ -213,10 +306,10 @@ python3 scripts/package-live-local.py --model-only minilm-zh-en-v1.zip
 完整状态文字，若已出现就不再操作。未指定时，本地或文本按钮计划只确认已发出点击。
 移动鼠标或按 Ctrl-C 可停止。
 
-文字规划和视觉规划使用同一个 Bamboo 视觉模型和账号。使用支持视觉模型发现的 Bamboo 版本，
+使用 Bamboo 时，文字规划使用默认聊天模型。需要看图时请单独选择视觉模型。使用支持视觉模型发现的 Bamboo 版本，
 添加兼容 OpenAI 的 Magpie 服务（例如 `http://127.0.0.1:3425/v1`），把实际模型 ID
 （例如 `remote-magpie/auto/dashscope.deepseek-v4.1-flash-1214`）加入可用模型并设为
-视觉模型。可用 `--model` 指定其他模型 ID 或 `账号/模型`，用 `--port` 修改 Bamboo
+视觉模型。可用 `--model` 固定所选模型 ID 或 `账号/模型`，用 `--port` 修改 Bamboo
 端口（默认 9562）。Nova 对 DeepSeek Flash 请求设置 `reasoning_effort=none`，
 是否关闭思考取决于网关。
 
@@ -310,6 +403,7 @@ macOS 上产物是 `target/release/nova`，Windows 上是 `target/release/nova.e
 | 途径 | 能用到什么 |
 | --- | --- |
 | [已发布的 v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0)（Homebrew 和 release 压缩包） | 截图、`zoom_region`、OCR、编号标记与 `click_mark`、鼠标键盘输入、含 `ax_read` / `read_ui` / `ax_activate` 的 AX/UIA 操作、`inspect_app`、托管的 `nova mcp`、Nova.app 开发预览版、可选 Chrome DevTools 旁路服务、需逐页配对的 [Chrome 桥](chrome/README.md)、窗口/应用、剪贴板、`batch_actions`（64 步上限 + 结构化失败）、`wait`。 |
+| [v0.3.5](https://github.com/bigduu/Nova/releases/tag/v0.3.5) | 新增 NSH 原生模型中心、模型下载校验、本地推理、HTTP 流式连接和 Nova Live 语音输入。 |
 | [v0.3.4](https://github.com/bigduu/Nova/releases/tag/v0.3.4) | 对插件发布信息签名，Bamboo 可独立验证 npm 更新。 |
 | [v0.3.3](https://github.com/bigduu/Nova/releases/tag/v0.3.3) | 支持跨页按钮流式规划、复用经核验的 Jiandu 流程，Agent 激活控件后可少用一次模型请求来复查。 |
 | [v0.3.2](https://github.com/bigduu/Nova/releases/tag/v0.3.2) | 新增 `nova live` 和 `nova agent`。共享语义匹配需要兼容的 Bamboo 主机和单独安装的 MiniLM 模型包。 |

@@ -158,7 +158,22 @@ fn should_emit(
         || (mode.includes_content() && (content || scrollable == Some(true)))
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Scope {
+    Application,
+    LiveWindow,
+}
+
+impl Scope {
+    fn excludes(self, depth: usize, role: &str) -> bool {
+        // A macOS application's global menu is a sibling of its windows.
+        // Services alone can exhaust Live's entire per-window node budget.
+        matches!(self, Self::LiveWindow) && depth == 1 && role == "AXMenuBar"
+    }
+}
+
 struct Walk<'a> {
+    scope: Scope,
     target: &'a UiTarget,
     options: UiSnapshotOptions,
     out: Vec<SemanticElement>,
@@ -171,8 +186,14 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    fn run(root: &AXUIElement, target: &'a UiTarget, options: UiSnapshotOptions) -> Self {
+    fn run(
+        root: &AXUIElement,
+        target: &'a UiTarget,
+        options: UiSnapshotOptions,
+        scope: Scope,
+    ) -> Self {
         let mut walk = Self {
+            scope,
             target,
             options,
             out: Vec::new(),
@@ -225,7 +246,10 @@ impl<'a> Walk<'a> {
 
         let scope = AttributeBatch::read(element, SCOPE_ATTRIBUTES);
         let role = scope.text("AXRole");
-        if scope.flag("AXHidden") == Some(true) || scope.flag("AXMinimized") == Some(true) {
+        if self.scope.excludes(depth, &role)
+            || scope.flag("AXHidden") == Some(true)
+            || scope.flag("AXMinimized") == Some(true)
+        {
             self.path.remove(&identity);
             return;
         }
@@ -393,6 +417,7 @@ impl<'a> Walk<'a> {
 pub(super) fn read_snapshot(
     target: &UiTarget,
     options: UiSnapshotOptions,
+    scope: Scope,
 ) -> Result<(UiSnapshot, Vec<Option<SemanticHandle>>), UiReadError> {
     if !process_is_trusted() {
         return Err(UiReadError::new(
@@ -429,7 +454,7 @@ pub(super) fn read_snapshot(
     // A cold provider gets a bounded wait for non-empty descendants and a
     // stable richness plateau; this path never invokes a screenshot fallback.
     let web_capable = enable_web_accessibility(&app);
-    let mut walk = Walk::run(&app, target, options);
+    let mut walk = Walk::run(&app, target, options, scope);
     if web_capable && !walk.web.is_materialized() && walk.partial_reason.is_none() {
         let materialize_deadline =
             std::cmp::min(options.deadline, Instant::now() + WEB_MATERIALIZE_BUDGET);
@@ -442,7 +467,7 @@ pub(super) fn read_snapshot(
                 break;
             }
             let _ = enable_web_accessibility(&app);
-            let retry = Walk::run(&app, target, options);
+            let retry = Walk::run(&app, target, options, scope);
             if retry.partial_reason.is_some() {
                 walk = retry;
                 break;
@@ -489,6 +514,15 @@ pub(super) fn read_snapshot(
         partial_reason: walk.partial_reason,
     };
     Ok((snapshot, handles))
+}
+
+#[test]
+fn only_live_window_reads_skip_the_application_menu_bar() {
+    assert!(Scope::LiveWindow.excludes(1, "AXMenuBar"));
+    assert!(!Scope::Application.excludes(1, "AXMenuBar"));
+    assert!(!Scope::LiveWindow.excludes(2, "AXMenuBar"));
+    assert!(!Scope::LiveWindow.excludes(1, "AXWindow"));
+    assert!(!Scope::LiveWindow.excludes(1, "AXWebArea"));
 }
 
 #[cfg(test)]

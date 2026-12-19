@@ -45,17 +45,20 @@ struct Cue {
 struct CueState {
     enabled: bool,
     latest: Option<Cue>,
+    pending: Option<(f64, f64)>,
 }
 
 impl CueState {
     fn start(&mut self) {
         self.enabled = true;
         self.latest = None;
+        self.pending = None;
     }
 
     fn stop(&mut self) {
         self.enabled = false;
         self.latest = None;
+        self.pending = None;
     }
 
     fn publish(&mut self, point: (f64, f64), kind: CueKind, at: Instant) {
@@ -68,6 +71,12 @@ impl CueState {
     }
 
     fn drawing(&mut self, now: Instant) -> Option<Drawing> {
+        if let Some(point) = self.pending {
+            return Some(Drawing {
+                point,
+                kind: CueKind::Move,
+            });
+        }
         let cue = self.latest?;
         let age = now.saturating_duration_since(cue.at);
         if age >= IDLE {
@@ -83,6 +92,25 @@ impl CueState {
             ..cue.drawing
         })
     }
+}
+
+/// A non-interactive preview. It never moves the system mouse.
+pub fn proposal(point: Option<(f64, f64)>) {
+    if let Ok(mut state) = mailbox().lock() {
+        state.pending = point.filter(|p| state.enabled && p.0.is_finite() && p.1.is_finite());
+        state.latest = None;
+    }
+}
+pub(crate) fn enabled() -> bool {
+    mailbox().lock().is_ok_and(|s| s.enabled)
+}
+
+pub fn confirmed(point: (f64, f64), scroll: Option<i32>) {
+    feedback(
+        point.0,
+        point.1,
+        scroll.map_or(CueKind::LeftClick, CueKind::Scroll),
+    );
 }
 
 fn mailbox() -> &'static Mutex<CueState> {
@@ -235,13 +263,13 @@ fn draw_cursor(kind: CueKind) {
 }
 
 /// Owned by status_menu::run, alongside its menu and listener lifetime.
-pub(crate) struct CursorOverlay {
+pub struct CursorOverlay {
     panel: Retained<CursorPanel>,
     view: Retained<CursorView>,
 }
 
 impl CursorOverlay {
-    pub(crate) fn new(mtm: MainThreadMarker) -> Self {
+    pub fn new(mtm: MainThreadMarker) -> Self {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(SIZE.0, SIZE.1));
         // SAFETY: the documented NSPanel initializer and its arguments match.
         // Allocate its WindowServer identity before starting the MCP listener;
@@ -281,7 +309,7 @@ impl CursorOverlay {
         Self { panel, view }
     }
 
-    pub(crate) fn tick(&self) {
+    pub fn tick(&self) {
         let mut drawing = mailbox()
             .lock()
             .ok()
@@ -306,7 +334,7 @@ impl CursorOverlay {
         }
     }
 
-    pub(crate) fn stop(&self) {
+    pub fn stop(&self) {
         if let Ok(mut state) = mailbox().lock() {
             state.stop();
         }
@@ -341,6 +369,17 @@ mod tests {
         state.publish((f64::NAN, 0.0), CueKind::LeftClick, now);
         state.publish((0.0, f64::INFINITY), CueKind::Move, now);
         assert_eq!(state.drawing(now).unwrap().point, (9999.0, -20.0));
+    }
+
+    #[test]
+    fn preview_persists_until_cancel_or_dispatch() {
+        let mut state = CueState::default();
+        state.start();
+        state.pending = Some((-12.0, 30.0));
+        let now = Instant::now();
+        assert_eq!(state.drawing(now + IDLE).unwrap().point, (-12.0, 30.0));
+        state.stop();
+        assert!(state.drawing(now).is_none());
     }
 
     #[test]

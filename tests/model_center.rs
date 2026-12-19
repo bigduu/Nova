@@ -1,0 +1,54 @@
+//! Exercise the real argument parser without launching a GUI on CI.
+use std::{
+    process::{Output, Stdio},
+    time::Duration,
+};
+use tokio::{process::Command, time::timeout};
+
+async fn invoke(args: &[&str]) -> Output {
+    let home = tempfile::tempdir().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_nova"));
+    command
+        .args(args)
+        .env("NOVA_CONFIG", home.path().join("missing.toml"))
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    timeout(Duration::from_secs(15), command.output())
+        .await
+        .expect("CLI parser started a long-running command")
+        .unwrap()
+}
+
+#[tokio::test]
+async fn settings_is_a_native_desktop_command() {
+    let output = invoke(&["settings", "--help"]).await;
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("native") && help.contains("nova settings"));
+    assert!(!help.contains("http") && !help.contains("browser"));
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+#[tokio::test]
+async fn desktop_commands_report_the_headless_build_without_starting_mcp() {
+    for command in ["settings", "overlay"] {
+        let output = invoke(&[command]).await;
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("headless nova build"));
+    }
+}
+
+#[tokio::test]
+async fn settings_rejects_web_launch_and_transport_options() {
+    for args in [
+        ["settings", "--no-open"],
+        ["settings", "--http"],
+        ["--http", "settings"],
+        ["--connect", "settings"],
+    ] {
+        let output = invoke(&args).await;
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty());
+    }
+}
