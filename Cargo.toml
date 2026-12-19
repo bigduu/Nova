@@ -33,7 +33,7 @@ local-speech = ["dep:whisper-rs"]
 [dependencies]
 fs2 = "0.4.3"
 toml_edit = "0.22.27"
-nsh-core = { version = "=0.8.1", default-features = false }
+sha2 = "0.10.9"
 tempfile = "3.27"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
 # MCP protocol
@@ -242,10 +242,10 @@ windows = { version = "0.58", features = [
     "Win32_System_WinRT_Graphics_Capture",
 ] }
 
-# Live runs local label matching in process. No Python, ONNX Runtime DLL or GPU required.
+# Desktop windows and in-process label matching.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+nsh-core = { version = "=0.8.1", default-features = false }
 rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
 getrandom = "0.3"
 ureq = { version = "3.3", default-features = false }
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
-sha2 = "0.10.9"
