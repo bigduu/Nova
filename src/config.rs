@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub(crate) struct Config {
     #[serde(default)]
     pub backend: Backend,
@@ -63,6 +64,7 @@ impl Default for Backend {
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub(crate) struct Desktop {
     #[serde(default)]
     #[cfg_attr(windows, allow(dead_code))] // launch setting for Nova.app only
@@ -79,6 +81,7 @@ pub(crate) enum Language {
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub(crate) struct Semantic {
     #[serde(default)]
     pub mode: Mode,
@@ -104,6 +107,7 @@ impl Config {
 struct Settings {
     source: Option<(PathBuf, bool)>,
     config: Option<Config>,
+    #[cfg_attr(not(any(target_os = "macos", windows, test)), allow(dead_code))]
     token: Option<String>,
 }
 
@@ -174,8 +178,53 @@ fn read_config(path: &std::path::Path, explicit: bool) -> Result<Option<Config>>
     })
 }
 
+// Live consumes its configured key before spawning anything. Only its own
+// settings child receives that key, via a one-shot stdin pipe. The child
+// validates the original destination again in case the file changed on disk.
+pub(crate) const SETTINGS_PIPE: &str = "NOVA_SETTINGS_KEY_PIPE";
+
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn settings_key() -> Option<Vec<u8>> {
+    let Backend::OpenaiCompatible {
+        base_url,
+        endpoint,
+        api_key_env: Some(name),
+        ..
+    } = load().ok()?.backend
+    else {
+        return None;
+    };
+    if name == "keychain" {
+        return None;
+    }
+    let key = secret(Some(&name), &base_url, endpoint).ok()??;
+    serde_json::to_vec(&(name, credential_id(&base_url, endpoint), key)).ok()
+}
+
+fn receive_key(config: Option<&Config>, input: impl std::io::Read) -> Option<String> {
+    let Backend::OpenaiCompatible {
+        base_url,
+        endpoint,
+        api_key_env: Some(name),
+        ..
+    } = &config?.backend
+    else {
+        return None;
+    };
+    let (bound, scope, token): (String, String, String) =
+        serde_json::from_reader(input.take(64 * 1024)).ok()?;
+    (name != "keychain" && *name == bound && scope == credential_id(base_url, *endpoint))
+        .then_some(token)
+}
+
 /// Called once at executable startup, before logging or any worker threads.
 pub(crate) fn initialize() {
+    let from_live = cfg!(any(target_os = "macos", windows))
+        && std::env::var_os(SETTINGS_PIPE).is_some()
+        && std::env::args_os()
+            .skip(1)
+            .eq([std::ffi::OsString::from("settings")]);
+    std::env::remove_var(SETTINGS_PIPE);
     if let Ok(Settings {
         config:
             Some(Config {
@@ -187,8 +236,13 @@ pub(crate) fn initialize() {
                 ..
             }),
         ..
-    }) = SETTINGS.get_or_init(read)
-    {
+    }) = SETTINGS.get_or_init(|| {
+        let mut startup = read()?;
+        if from_live {
+            startup.token = receive_key(startup.config.as_ref(), std::io::stdin().lock());
+        }
+        Ok(startup)
+    }) {
         if name != "keychain" {
             std::env::remove_var(name);
         }
@@ -228,6 +282,7 @@ impl Settings {
         Ok(cfg)
     }
 
+    #[cfg(any(target_os = "macos", windows, test))]
     fn env_secret(&self, name: &str, url: &str, endpoint: bool) -> Result<String> {
         ensure!(
             matches!(self.config.as_ref().map(|c| &c.backend),
@@ -251,6 +306,7 @@ fn credential_id(url: &str, endpoint: bool) -> String {
     }
 }
 
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn secret(env: Option<&str>, base_url: &str, endpoint: bool) -> Result<Option<String>> {
     let Some(name) = env else { return Ok(None) };
     let token = if name == "keychain" {
@@ -266,7 +322,8 @@ pub(crate) fn secret(env: Option<&str>, base_url: &str, endpoint: bool) -> Resul
 }
 
 /// Update only the selected backend. A saved command can be restored but the
-/// settings page never receives its path or arguments.
+/// settings window never receives its path or arguments.
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn save(backend: &Backend, key: Option<&str>) -> Result<()> {
     static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _lock = WRITE.lock().map_err(|_| anyhow::anyhow!("save"))?;
@@ -276,6 +333,7 @@ pub(crate) fn save(backend: &Backend, key: Option<&str>) -> Result<()> {
     write_config(path, *explicit, &cfg, backend, key)
 }
 
+#[cfg(any(target_os = "macos", windows, test))]
 fn write_config(
     path: &std::path::Path,
     explicit: bool,
@@ -370,6 +428,11 @@ fn write_config(
     }
     tmp.persist(path).map_err(|_| anyhow::anyhow!("save"))?;
     Ok(())
+}
+
+#[cfg(all(test, not(any(target_os = "macos", windows))))]
+fn store_secret(_: &str, _: &str) -> Result<()> {
+    anyhow::bail!("credential store unavailable on a headless build")
 }
 
 #[cfg(target_os = "macos")]
@@ -524,6 +587,20 @@ mod tests {
         assert!(settings.current().unwrap().backend == first.backend);
         std::fs::write(&path, text.replace("example", "changed")).unwrap();
         assert!(settings.current().is_err());
+    }
+
+    #[test]
+    fn live_settings_pipe_accepts_only_the_original_dedicated_credential() {
+        let original = "[backend]\ntype='openai-compatible'\nbase_url='https://example.com/v1'\nmodel='demo'\napi_key_env='NOVA_API_KEY'";
+        let data = br#"["NOVA_API_KEY","https://example.com/v1","fixture"]"#;
+        let get = |text: &str| receive_key(Some(&parse(text).unwrap()), data.as_slice());
+        assert_eq!(get(original).as_deref(), Some("fixture"));
+        assert!(get(&original.replace("example.com", "example.org")).is_none());
+        assert!(get(&original.replace("NOVA_API_KEY", "OTHER_KEY")).is_none());
+        assert!(get(&original.replace("NOVA_API_KEY", "keychain")).is_none());
+        assert!(get(&format!("{original}\nendpoint=true")).is_none());
+        assert!(get("[backend]\ntype='local'").is_none());
+        assert!(receive_key(Some(&parse(original).unwrap()), b"malformed".as_slice()).is_none());
     }
 
     #[test]

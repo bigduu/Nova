@@ -1,6 +1,7 @@
 //! Pinned model snapshots and optional offline inference. No desktop access.
 mod download;
 
+#[cfg(any(target_os = "macos", windows))]
 #[cfg_attr(
     not(all(target_os = "macos", target_arch = "aarch64")),
     allow(dead_code)
@@ -15,7 +16,7 @@ pub(crate) enum ChatUpdate {
 pub(crate) mod inference;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod session;
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(any(windows, all(target_os = "macos", not(target_arch = "aarch64"))))]
 mod session {
     use anyhow::{bail, Result};
     pub(crate) fn ready(_: &str) -> Result<()> {
@@ -28,6 +29,7 @@ mod session {
         bail!("local inference requires Apple silicon macOS")
     }
 }
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) use session::{chat, predict, ready};
 #[cfg(test)]
 mod tests;
@@ -94,9 +96,11 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
+    #[cfg(any(target_os = "macos", windows, test))]
     pub(crate) fn bytes(&self) -> u64 {
         self.bytes.load(Ordering::Relaxed)
     }
+    #[cfg(any(target_os = "macos", windows, test))]
     pub(crate) fn cancel(&self) {
         self.cancel.cancel();
     }
@@ -130,6 +134,7 @@ pub(crate) enum Failure {
     Space(u64, u64),
     #[error("another pull may already be running")]
     Locked,
+    #[cfg(any(target_os = "macos", windows))]
     #[error("model storage unavailable")]
     Storage,
     #[error("SHA-256 mismatch: {0}")]
@@ -290,6 +295,7 @@ pub(crate) fn whisper_file() -> Result<PathBuf> {
     Ok(file)
 }
 
+#[cfg(any(target_os = "macos", windows))]
 fn snapshot(id: &str) -> Result<Snapshot> {
     catalog()?
         .into_iter()
@@ -297,10 +303,12 @@ fn snapshot(id: &str) -> Result<Snapshot> {
         .context("unknown model")
 }
 
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn bytes(id: &str) -> Result<u64> {
     Ok(snapshot(id)?.bytes())
 }
 
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn manage(id: &str, verify_only: bool, progress: &Progress) -> Result<()> {
     progress.check()?;
     let model = snapshot(id)?;
@@ -326,7 +334,23 @@ fn pull(model: &Snapshot, root: &Path, doh: bool, progress: &Progress) -> Result
         })
 }
 
-fn rows(models: &[Snapshot], root: &Path) -> Result<Vec<serde_json::Value>> {
+/// One pinned snapshot. CLI output always describes files and sizes only.
+/// The native model center also checks whether the local runtime can run it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct Model {
+    pub id: String,
+    pub repo: String,
+    pub revision: String,
+    pub bytes: u64,
+    pub status: String,
+    pub downloaded: u64,
+    pub path: String,
+    #[cfg(any(target_os = "macos", windows))]
+    #[serde(skip)]
+    pub selectable: bool,
+}
+
+fn rows(models: &[Snapshot], root: &Path) -> Result<Vec<Model>> {
     models
         .iter()
         .map(|model| {
@@ -342,22 +366,30 @@ fn rows(models: &[Snapshot], root: &Path) -> Result<Vec<serde_json::Value>> {
             } else {
                 ("absent", 0)
             };
-            Ok(serde_json::json!({
-                "id": model.id,
-                "repo": model.repo,
-                "revision": model.revision,
-                "bytes": model.bytes(),
-                "status": status,
-                "downloaded": downloaded,
-                "path": dir,
-            }))
+            Ok(Model {
+                id: model.id.clone(),
+                repo: model.repo.clone(),
+                revision: model.revision.clone(),
+                bytes: model.bytes(),
+                status: status.into(),
+                downloaded,
+                path: dir.display().to_string(),
+                #[cfg(any(target_os = "macos", windows))]
+                selectable: false,
+            })
         })
         .collect()
 }
 
-pub(crate) fn inventory() -> Result<serde_json::Value> {
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn inventory() -> Result<(String, Vec<Model>)> {
     let root = root(false)?;
-    Ok(serde_json::json!({"root":root, "models":rows(&catalog()?, &root)?}))
+    let mut models = rows(&catalog()?, &root)?;
+    for model in &mut models {
+        model.selectable =
+            model.status == "installed" && model.id != "whisper" && ready(&model.id).is_ok();
+    }
+    Ok((root.display().to_string(), models))
 }
 
 fn list(models: &[Snapshot], root: &Path, json: bool) -> Result<()> {
@@ -365,14 +397,14 @@ fn list(models: &[Snapshot], root: &Path, json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string(&rows)?);
     } else {
-        for (model, row) in models.iter().zip(rows) {
+        for row in rows {
             println!(
                 "{:<7} {:<30} {:.2} GB  {:<10} {}",
-                model.id,
-                model.repo,
-                model.bytes() as f64 / 1e9,
-                row["status"].as_str().unwrap_or_default(),
-                row["path"].as_str().unwrap_or_default()
+                row.id,
+                row.repo,
+                row.bytes as f64 / 1e9,
+                row.status,
+                row.path
             );
         }
     }

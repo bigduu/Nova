@@ -8,8 +8,10 @@ mod agent;
 mod config;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod live;
+#[cfg(any(target_os = "macos", windows))]
 mod manager;
 mod models;
+#[cfg(any(target_os = "macos", windows))]
 mod overlay;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod provider;
@@ -162,12 +164,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Open Nova's model and connection settings in the default browser.
-    Settings {
-        /// Print the private local page URL instead of launching a browser.
-        #[arg(long)]
-        no_open: bool,
-    },
+    /// Open the native Nova model and connection settings window.
+    Settings,
     /// Download, resume, inspect or verify local model files.
     Models {
         #[command(subcommand)]
@@ -326,8 +324,18 @@ fn main() -> Result<()> {
         .build()
         .context("create Nova async runtime")?;
 
-    if let Some(Commands::Settings { no_open }) = &cli.command {
-        return runtime.block_on(manager::run(*no_open));
+    #[cfg(not(any(target_os = "macos", windows)))]
+    if matches!(cli.command, Some(Commands::Settings | Commands::Overlay)) {
+        anyhow::bail!("Nova desktop windows are unavailable: {HEADLESS_DIAG}");
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    if matches!(cli.command, Some(Commands::Settings)) {
+        // NSH owns the foreground event loop on the process main thread.
+        // Only model I/O and connection probes run on the async runtime.
+        let result = manager::run(&runtime);
+        runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+        return result;
     }
 
     if let Some(Commands::Acp { goal }) = &cli.command {
@@ -379,6 +387,7 @@ fn main() -> Result<()> {
     // `platform::windows::init_dpi_awareness`'s doc for why).
     platform_startup_bootstrap();
 
+    #[cfg(any(target_os = "macos", windows))]
     if matches!(cli.command, Some(Commands::Overlay)) {
         let result = overlay::run(&runtime);
         runtime.shutdown_timeout(std::time::Duration::from_secs(1));

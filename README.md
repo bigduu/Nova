@@ -34,11 +34,11 @@ the `--npx` adapter and isolated browser.
 
 ## Model center
 
-Choose **Models & Connections** from the Nova menu, press ⌘, on Mac or Ctrl+,
-on Windows in the Live field, or run `nova settings`. Nova opens a local page
-in the default browser. Keep Nova running while the page or a download is in use.
-For a headless launch, `nova settings --no-open` prints a private session URL.
-Treat the whole URL as private.
+Choose **Models & Connections** from the Nova menu on Mac or run `nova settings`.
+From the Live field press **⌘ + comma** on Mac or **Ctrl + comma** on Windows.
+The native NSH window manages files and connections directly. It opens without a
+browser or a local HTTP server. Keep the window open during downloads.
+The next Live request uses the saved settings.
 
 - Choose **Bamboo** to follow the default or pin a specific chat model for Nova.
   Vision still follows Bamboo's separate selection. A missing pin stops the request.

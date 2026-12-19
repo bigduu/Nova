@@ -28,13 +28,14 @@
 
 ## 模型中心
 
-在 Nova 状态栏选择**模型与连接**，或在悬浮框按 Mac 的 ⌘ + 逗号、Windows 的 Ctrl + 逗号。
-也可运行 `nova settings`。页面由 Nova 在本机提供，使用或下载过程中请保持 Nova 运行。
-`nova settings --no-open` 会输出带有会话凭据的本机地址，请勿分享。
+在 Mac 状态栏的 Nova 菜单选择**模型与连接**，也可以运行 `nova settings`。
+在悬浮框中，Mac 按 **⌘ + 逗号**，Windows 按 **Ctrl + 逗号**。
+模型中心使用独立的 NSH 原生窗口，直接管理模型和连接，无需浏览器或本地 HTTP 服务。
+下载时请保持窗口开启。保存的设置会在下次向 Nova Live 提交指令时生效。
 
 - 选择 **Bamboo** 可以跟随默认对话模型，也可以单独为 Nova 指定模型。指定的模型不可用时会停止请求。
   视觉模型仍由 Bamboo 独立管理。
-- 选择 **OpenAI 兼容接口** 后可以填写地址和模型 ID，也可以获取模型列表。页面提供 Ollama、
+- 选择 **OpenAI 兼容接口** 后可以填写地址和模型 ID，也可以获取模型列表。窗口提供 Ollama、
   LM Studio 等本机地址。远程地址须使用 HTTPS。新密钥存入系统凭据库。发送图像需要另行开启，
   测试连接只会发送一条简短的文本请求。基础地址会自动追加 /chat/completions，
   完整 POST 地址按原路径调用，需要手动填写模型 ID。SSE 流式接收 OpenAI Chat Completions

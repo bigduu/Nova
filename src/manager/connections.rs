@@ -1,136 +1,141 @@
-//! Connection settings expose only endpoint metadata and API-key presence.
-//! No user-supplied commands, arbitrary environment names or provider errors.
+//! Convert the model center form to a validated backend. A connection snapshot
+//! never contains credentials, environment variable names or ACP command lines.
+use super::controller::{Auth, Connection, Error, Input, Kind, Status};
 use crate::{
-    config::{self, Backend, Config, Transport},
+    config::{self, Backend, Config},
     provider::{self, ModelClient},
 };
-use anyhow::{anyhow, bail, ensure, Context, Result};
-use serde::Deserialize;
-use serde_json::{json, Value};
 use std::time::Duration;
+use tokio::{task::spawn_blocking, time::timeout};
 
-const BAMBOO: &str = "http://127.0.0.1:9562/openai/v1";
+const BAMBOO_PORT: u16 = 9562;
+const TIMEOUT: Duration = Duration::from_secs(20);
 
-fn describe(client: &ModelClient) -> Value {
-    json!({"model":client.model_id(false),
-        "vision_model":client.supports_vision().then(||client.model_id(true))})
+impl Connection {
+    fn describe(&mut self, client: &ModelClient) {
+        self.model = client.model_id(false).into();
+        self.vision = client.supports_vision();
+        self.vision_model = self.vision.then(|| client.model_id(true).into());
+        self.status = Status::Ready;
+    }
+
+    fn from_backend(backend: &Backend, acp_available: bool) -> Result<Self, Error> {
+        let mut state = Self {
+            acp_available,
+            ..Default::default()
+        };
+        match backend {
+            Backend::Bamboo { model } => {
+                state.pinned = model.clone();
+                state.model = model.clone().unwrap_or_default();
+                state.base_url = format!("http://127.0.0.1:{BAMBOO_PORT}/openai/v1");
+            }
+            Backend::OnDevice { model } => {
+                state.kind = Kind::OnDevice;
+                state.model = model.clone();
+            }
+            Backend::Local {} => {
+                state.kind = Kind::Local;
+                state.status = Status::Ready;
+            }
+            Backend::Acp { .. } => state.kind = Kind::Acp,
+            Backend::OpenaiCompatible {
+                base_url,
+                model,
+                api_key_env,
+                vision,
+                endpoint,
+                transport,
+            } => {
+                provider::completions_url(base_url).map_err(|_| Error::Config)?;
+                state.kind = Kind::Compatible;
+                state.base_url = base_url.clone();
+                state.model = model.clone();
+                state.vision = *vision;
+                state.endpoint = *endpoint;
+                state.transport = *transport;
+                state.vision_model = vision.then(|| model.clone());
+                state.auth = Auth::from_name(api_key_env.as_deref());
+            }
+        }
+        Ok(state)
+    }
 }
 
-pub(super) async fn current() -> Result<Value> {
-    let cfg = config::load().map_err(|_| anyhow!("config"))?;
-    let mut state = json!({"base_url":"","model":"","vision":false,"vision_model":null,
-        "auth":"none","status":"configured","acp_available":cfg.acp().is_some()});
+impl Auth {
+    fn from_name(name: Option<&str>) -> Self {
+        match name {
+            Some("keychain") => Self::Keychain,
+            Some(_) => Self::Env,
+            None => Self::None,
+        }
+    }
+}
+
+async fn load() -> Result<Config, Error> {
+    spawn_blocking(config::load)
+        .await
+        .map_err(|_| Error::Config)?
+        .map_err(|_| Error::Config)
+}
+
+pub(super) async fn current() -> Result<Connection, Error> {
+    let cfg = load().await?;
+    let mut state = Connection::from_backend(&cfg.backend, cfg.acp().is_some())?;
     match cfg.backend {
-        Backend::Bamboo { model } => {
-            state["pinned"] = json!(&model);
-            if let Some(id) = &model {
-                state["model"] = json!(id);
-            }
-            state["kind"] = json!("bamboo");
-            state["base_url"] = json!(BAMBOO);
-            match ModelClient::from_backend(Backend::Bamboo { model }, 9562, None).await {
-                Ok(client) => {
-                    let route = describe(&client);
-                    state["model"] = route["model"].clone();
-                    state["vision_model"] = route["vision_model"].clone();
-                    state["vision"] = json!(client.supports_vision());
-                    state["status"] = json!("ready");
-                }
-                Err(_) => state["status"] = json!("unavailable"),
+        backend @ Backend::Bamboo { .. } => {
+            match ModelClient::from_backend(backend, BAMBOO_PORT, None).await {
+                Ok(client) => state.describe(&client),
+                Err(_) => state.status = Status::Unavailable,
             }
         }
         Backend::OnDevice { model } => {
-            state["kind"] = json!("on-device");
-            state["model"] = json!(model);
-            state["status"] = json!(if local_available(model).await {
-                "ready"
+            state.status = if local_available(model).await {
+                Status::Ready
             } else {
-                "unavailable"
-            });
+                Status::Unavailable
+            };
         }
-        Backend::Local {} => {
-            state["kind"] = json!("local");
-            state["status"] = json!("ready");
-        }
-        Backend::Acp { .. } => state["kind"] = json!("acp"),
-        Backend::OpenaiCompatible {
-            base_url,
-            model,
-            api_key_env,
-            vision,
-            endpoint,
-            transport,
-        } => {
-            provider::completions_url(&base_url).map_err(|_| anyhow!("config"))?;
-            state["kind"] = json!("openai-compatible");
-            state["base_url"] = json!(base_url);
-            state["model"] = json!(model);
-            state["vision"] = json!(vision);
-            state["endpoint"] = json!(endpoint);
-            state["transport"] = json!(transport);
-            if vision {
-                state["vision_model"] = json!(model);
-            }
-            state["auth"] = json!(match api_key_env.as_deref() {
-                Some("keychain") => "keychain",
-                Some(_) => "env",
-                None => "none",
-            });
-        }
+        _ => {}
     }
     Ok(state)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Input {
-    action: String,
-    kind: String,
-    #[serde(default)]
-    base_url: String,
-    #[serde(default)]
-    model: String,
-    #[serde(default)]
-    vision: bool,
-    #[serde(default)]
-    transport: Transport,
-    #[serde(default)]
-    endpoint: bool,
-    #[serde(default)]
-    key: String,
-    auth: Option<String>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Operation {
+    List,
+    Test,
+    Save,
 }
 
 impl Input {
-    fn backend(&self, cfg: &Config) -> Result<Backend> {
-        let auth = self.auth.as_deref().unwrap_or("none");
-        ensure!(matches!(auth, "none" | "env" | "keychain"), "invalid");
-        if self.kind != "openai-compatible" {
-            ensure!(self.key.is_empty() && auth == "none", "credential");
-            return match self.kind.as_str() {
-                "bamboo" => {
-                    ensure!(
-                        self.model.len() <= 512 && !self.model.chars().any(char::is_control),
-                        "invalid"
-                    );
-                    Ok(Backend::Bamboo {
-                        model: (!self.model.is_empty()).then(|| self.model.clone()),
-                    })
-                }
-                "on-device"
-                    if self.action == "save"
-                        && matches!(self.model.as_str(), "qwen" | "vlx" | "dexter") =>
-                {
-                    Ok(Backend::OnDevice {
-                        model: self.model.clone(),
-                    })
-                }
-                "local" => Ok(Backend::Local {}),
-                "acp" => cfg.acp().cloned().context("acp"),
-                _ => bail!("invalid"),
-            };
+    fn backend(&self, cfg: &Config, operation: Operation) -> Result<Backend, Error> {
+        if self.kind != Kind::Compatible && (!self.key.is_empty() || self.auth != Auth::None) {
+            return Err(Error::Credential);
         }
-        ensure!(!self.endpoint || self.action != "list", "invalid");
+        if self.model.len() > 512 || self.model.chars().any(char::is_control) {
+            return Err(Error::Invalid);
+        }
+        match self.kind {
+            Kind::Bamboo => Ok(Backend::Bamboo {
+                model: (!self.model.is_empty()).then(|| self.model.clone()),
+            }),
+            Kind::OnDevice
+                if operation == Operation::Save
+                    && matches!(self.model.as_str(), "qwen" | "vlx" | "dexter") =>
+            {
+                Ok(Backend::OnDevice {
+                    model: self.model.clone(),
+                })
+            }
+            Kind::Local if operation == Operation::Save => Ok(Backend::Local {}),
+            Kind::Acp if operation == Operation::Save => cfg.acp().cloned().ok_or(Error::Acp),
+            Kind::Compatible => self.compatible(cfg, operation),
+            _ => Err(Error::Invalid),
+        }
+    }
+
+    fn compatible(&self, cfg: &Config, operation: Operation) -> Result<Backend, Error> {
         let url = self.base_url.trim();
         let url = if self.endpoint {
             url
@@ -138,26 +143,23 @@ impl Input {
             url.trim_end_matches('/')
         };
         let model = self.model.trim();
-        ensure!(
-            url.len() <= 2048 && provider::completions_url(url).is_ok(),
-            "invalid"
-        );
-        ensure!(
-            (self.action == "list" || !model.is_empty())
-                && model.len() <= 512
-                && !model.chars().any(char::is_control),
-            "invalid"
-        );
+        if (self.endpoint && operation == Operation::List)
+            || url.len() > 2048
+            || provider::completions_url(url).is_err()
+            || (operation != Operation::List && model.is_empty())
+        {
+            return Err(Error::Invalid);
+        }
         let api_key_env = if !self.key.is_empty() {
-            ensure!(
-                self.key.len() <= 8192
-                    && self.key.bytes().all(|c| c.is_ascii_graphic())
-                    && !url.contains(&self.key)
-                    && !model.contains(&self.key),
-                "credential"
-            );
-            Some("keychain".to_owned())
-        } else if auth != "none" {
+            if self.key.len() > 8192
+                || !self.key.bytes().all(|c| c.is_ascii_graphic())
+                || url.contains(&self.key)
+                || model.contains(&self.key)
+            {
+                return Err(Error::Credential);
+            }
+            Some("keychain".into())
+        } else if self.auth != Auth::None {
             let Backend::OpenaiCompatible {
                 base_url,
                 api_key_env: Some(name),
@@ -165,24 +167,32 @@ impl Input {
                 ..
             } = &cfg.backend
             else {
-                bail!("credential")
+                return Err(Error::Credential);
             };
-            ensure!(
-                self.endpoint == *endpoint
-                    && (if *endpoint {
-                        base_url.as_str()
-                    } else {
-                        base_url.trim_end_matches('/')
-                    }) == url
-                    && (name == "keychain") == (auth == "keychain"),
-                "credential"
-            );
+            let original = if *endpoint {
+                base_url.as_str()
+            } else {
+                base_url.trim_end_matches('/')
+            };
+            if self.endpoint != *endpoint
+                || original != url
+                || self.auth != Auth::from_name(Some(name))
+            {
+                return Err(Error::Credential);
+            }
             Some(name.clone())
         } else {
             None
         };
+        // Keep an existing URL verbatim when merely switching response mode.
+        let unchanged = matches!(&cfg.backend, Backend::OpenaiCompatible{base_url,endpoint,..}
+            if *endpoint==self.endpoint && base_url==&self.base_url);
         Ok(Backend::OpenaiCompatible {
-            base_url: url.into(),
+            base_url: if unchanged {
+                self.base_url.clone()
+            } else {
+                url.into()
+            },
             model: model.into(),
             vision: self.vision,
             endpoint: self.endpoint,
@@ -193,78 +203,100 @@ impl Input {
 }
 
 async fn local_available(id: String) -> bool {
-    tokio::task::spawn_blocking(move || crate::models::ready(&id).is_ok())
+    spawn_blocking(move || crate::models::ready(&id).is_ok())
         .await
         .unwrap_or(false)
 }
 
-pub(super) async fn apply(input: Value) -> Result<Value> {
-    let input: Input = serde_json::from_value(input).map_err(|_| anyhow!("invalid"))?;
-    ensure!(
-        matches!(input.action.as_str(), "list" | "test" | "save"),
-        "invalid"
-    );
-    let cfg = config::load().map_err(|_| anyhow!("config"))?;
-    let mut backend = input.backend(&cfg)?;
-    if let Backend::OnDevice { model } = &backend {
-        ensure!(local_available(model.clone()).await, "local_unavailable");
+pub(super) async fn save(input: Input) -> Result<Connection, Error> {
+    let cfg = load().await?;
+    let backend = input.backend(&cfg, Operation::Save)?;
+    match &backend {
+        Backend::OnDevice { model } if !local_available(model.clone()).await => {
+            return Err(Error::LocalUnavailable)
+        }
+        Backend::Bamboo { model: Some(_) } => {
+            ModelClient::from_backend(backend.clone(), BAMBOO_PORT, None)
+                .await
+                .map_err(|_| Error::Connection)?;
+        }
+        _ => {}
     }
     let supplied = (!input.key.is_empty()).then_some(input.key);
-    if matches!(&backend, Backend::Bamboo { model: Some(_) }) && input.action == "save" {
-        ModelClient::from_backend(backend.clone(), 9562, None)
-            .await
-            .map_err(|_| anyhow!("connection"))?;
-    }
-    if input.action == "save" {
-        tokio::task::spawn_blocking(move || config::save(&backend, supplied.as_deref()))
-            .await
-            .map_err(|_| anyhow!("save"))?
-            .map_err(|e| {
-                if e.to_string() == "credential" {
-                    anyhow!("credential")
-                } else {
-                    anyhow!("save")
-                }
-            })?;
-        return current().await;
-    }
-    let mut key = supplied;
-    if let Backend::OpenaiCompatible {
-        base_url,
-        api_key_env,
-        endpoint,
-        ..
-    } = &mut backend
-    {
-        if key.is_none() {
-            key = config::secret(api_key_env.as_deref(), base_url, *endpoint)
-                .map_err(|_| anyhow!("credential"))?;
-        }
-        // The probe resolves an existing credential or uses a transient API
-        // key. Never fall back to a second credential source inside the client.
-        *api_key_env = None;
-    } else if matches!(backend, Backend::Acp { .. } | Backend::Local {}) {
-        bail!("invalid");
-    }
-    tokio::time::timeout(
-        Duration::from_secs(20),
-        request(backend, key.as_deref(), input.action == "list"),
-    )
-    .await
-    .map_err(|_| anyhow!("connection"))?
-    .map_err(|_| anyhow!("connection"))
+    spawn_blocking(move || config::save(&backend, supplied.as_deref()))
+        .await
+        .map_err(|_| Error::Save)?
+        .map_err(|e| {
+            if e.to_string() == "credential" {
+                Error::Credential
+            } else {
+                Error::Save
+            }
+        })?;
+    current().await
 }
 
-async fn request(backend: Backend, key: Option<&str>, list: bool) -> Result<Value> {
-    if let (true, Backend::OpenaiCompatible { base_url, .. }) = (list, &backend) {
-        return Ok(json!({"models":provider::compatible_models(base_url,key).await?}));
-    }
-    if list {
-        return Ok(json!({"models":ModelClient::bamboo_models(9562).await?}));
-    }
-    let client = ModelClient::from_backend(backend, 9562, None).await?;
-    client.probe(key).await?;
-    Ok(describe(&client))
+// Consume any existing credential exactly once. A key supplied for a list or
+// probe request stays transient, with no fallback to the previous provider.
+async fn prepare(input: Input, op: Operation) -> Result<(Backend, Option<String>, bool), Error> {
+    spawn_blocking(move || {
+        let cfg = config::load().map_err(|_| Error::Config)?;
+        let mut backend = input.backend(&cfg, op)?;
+        let mut key = (!input.key.is_empty()).then_some(input.key);
+        if let Backend::OpenaiCompatible {
+            base_url,
+            api_key_env,
+            endpoint,
+            ..
+        } = &mut backend
+        {
+            if key.is_none() {
+                key = config::secret(api_key_env.as_deref(), base_url, *endpoint)
+                    .map_err(|_| Error::Credential)?;
+            }
+            *api_key_env = None;
+        }
+        Ok((backend, key, cfg.acp().is_some()))
+    })
+    .await
+    .map_err(|_| Error::Config)?
+}
+
+pub(super) async fn list(input: Input) -> Result<Vec<String>, Error> {
+    let (backend, key, _) = prepare(input, Operation::List).await?;
+    timeout(TIMEOUT, async {
+        match backend {
+            Backend::OpenaiCompatible { base_url, .. } => {
+                provider::compatible_models(&base_url, key.as_deref()).await
+            }
+            Backend::Bamboo { .. } => ModelClient::bamboo_models(BAMBOO_PORT).await,
+            _ => unreachable!("only HTTP backends allow discovery"),
+        }
+    })
+    .await
+    .map_err(|_| Error::Connection)?
+    .map_err(|_| Error::Connection)
+}
+
+pub(super) async fn test(input: Input) -> Result<Connection, Error> {
+    let auth = if input.key.is_empty() {
+        input.auth
+    } else {
+        Auth::None
+    };
+    let (backend, key, acp_available) = prepare(input, Operation::Test).await?;
+    let mut state = Connection::from_backend(&backend, acp_available)?;
+    state.auth = auth;
+    let client = timeout(TIMEOUT, async {
+        let client = ModelClient::from_backend(backend, BAMBOO_PORT, None).await?;
+        client.probe(key.as_deref()).await?;
+        Ok::<_, anyhow::Error>(client)
+    })
+    .await
+    .map_err(|_| Error::Connection)?
+    .map_err(|_| Error::Connection)?;
+    state.describe(&client);
+    Ok(state)
 }
 
 #[cfg(test)]
@@ -275,62 +307,90 @@ mod tests {
         routing::{get, post},
         Json, Router,
     };
+    use serde_json::{json, Value};
 
     #[test]
-    fn local_selection_is_limited_to_installed_model_types_and_never_lists_remotes() {
-        for (id, action, ok) in [
-            ("qwen", "save", true),
-            ("dexter", "save", true),
-            ("vlx", "save", true),
-            ("qwen", "list", false),
-            ("whisper", "save", false),
-            ("../path", "save", false),
+    fn local_selection_is_limited_to_model_types_and_never_lists_remotes() {
+        let cfg = Config::default();
+        for (id, ok) in [
+            ("qwen", true),
+            ("dexter", true),
+            ("vlx", true),
+            ("whisper", false),
+            ("../path", false),
         ] {
-            let input: Input =
-                serde_json::from_value(json!({"action":action,"kind":"on-device","model":id}))
-                    .unwrap();
-            assert_eq!(input.backend(&Config::default()).is_ok(), ok);
+            let input = Input {
+                kind: Kind::OnDevice,
+                model: id.into(),
+                ..Default::default()
+            };
+            assert_eq!(input.backend(&cfg, Operation::Save).is_ok(), ok);
+            assert!(input.backend(&cfg, Operation::List).is_err());
+            assert!(input.backend(&cfg, Operation::Test).is_err());
         }
     }
 
     #[test]
     fn no_new_commands_or_credential_destinations() {
-        let cfg = Config::default();
-        assert!(serde_json::from_value::<Input>(
-            json!({"action":"save","kind":"acp","command":"test"})
-        )
-        .is_err());
-        let input: Input = serde_json::from_value(json!({"action":"save","kind":"acp"})).unwrap();
-        assert!(input.backend(&cfg).is_err());
-        for name in ["keychain", "NOVA_API_KEY"] {
+        let input = Input {
+            kind: Kind::Acp,
+            ..Default::default()
+        };
+        assert!(matches!(
+            input.backend(&Config::default(), Operation::Save),
+            Err(Error::Acp)
+        ));
+        for (name, auth) in [("keychain", Auth::Keychain), ("NOVA_API_KEY", Auth::Env)] {
             let mut cfg = Config::default();
             cfg.backend = Backend::OpenaiCompatible {
                 base_url: "https://example.org/v1/".into(),
                 model: "id".into(),
                 api_key_env: Some(name.into()),
-                transport: Transport::Auto,
+                transport: crate::config::Transport::Sse,
                 endpoint: false,
                 vision: false,
             };
-            let auth = if name == "keychain" {
-                "keychain"
-            } else {
-                "env"
-            };
-            for (url, ok) in [
-                ("https://example.org/v1", true),
-                ("https://example.org/other", false),
-                ("https://example.org.evil.test/v1", false),
-                ("https://user@example.org/v1", false),
+            let conn = Connection::from_backend(&cfg.backend, false).unwrap();
+            assert_eq!(conn.auth, auth);
+            assert!(conn.input().key.is_empty());
+            assert!(conn.input().backend(&cfg, Operation::Save).unwrap() == cfg.backend);
+            for (url, endpoint, ok) in [
+                ("https://example.org/v1", false, true),
+                ("https://example.org/v1/", true, false),
+                ("https://example.org/other", false, false),
+                ("https://example.org.evil.test/v1", false, false),
+                ("https://user@example.org/v1", false, false),
             ] {
-                let input: Input = serde_json::from_value(json!({
-                    "action":"test","kind":"openai-compatible","base_url":url,
-                    "model":"id","auth":auth,
-                }))
-                .unwrap();
-                assert_eq!(input.backend(&cfg).is_ok(), ok);
+                let input = Input {
+                    base_url: url.into(),
+                    endpoint,
+                    ..conn.input()
+                };
+                assert_eq!(input.backend(&cfg, Operation::Test).is_ok(), ok);
             }
         }
+    }
+
+    #[test]
+    fn custom_post_path_is_preserved_and_never_used_for_discovery() {
+        let input = Input {
+            kind: Kind::Compatible,
+            base_url: "http://127.0.0.1:4321/exact/".into(),
+            model: "id".into(),
+            endpoint: true,
+            transport: crate::config::Transport::Sse,
+            ..Default::default()
+        };
+        let cfg = Config::default();
+        let backend = input.backend(&cfg, Operation::Save).unwrap();
+        let conn = Connection::from_backend(&backend, false).unwrap();
+        assert_eq!(conn.base_url, input.base_url);
+        assert!(conn.endpoint);
+        assert_eq!(conn.transport, input.transport);
+        assert!(matches!(
+            input.backend(&cfg, Operation::List),
+            Err(Error::Invalid)
+        ));
     }
 
     #[tokio::test]
@@ -349,18 +409,20 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/proxy/v1/", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let mut input = json!({"action":"list","kind":"openai-compatible","base_url":url,"key":"fixture-value"});
-        assert_eq!(
-            apply(input.clone()).await.unwrap(),
-            json!({"models":["demo"]})
-        );
-        input["action"] = json!("test");
-        input["model"] = json!("demo");
-        assert_eq!(
-            apply(input.clone()).await.unwrap(),
-            json!({"model":"demo","vision_model":null})
-        );
-        input["model"] = json!("different");
-        assert_eq!(apply(input).await.unwrap_err().to_string(), "connection");
+        let mut input = Input {
+            kind: Kind::Compatible,
+            base_url: url,
+            key: "fixture-value".into(),
+            ..Default::default()
+        };
+        assert_eq!(list(input.clone()).await.unwrap(), ["demo"]);
+        input.model = "demo".into();
+        let result = test(input.clone()).await.unwrap();
+        assert_eq!(result.model, "demo");
+        assert_eq!(result.status, Status::Ready);
+        assert_eq!(result.auth, Auth::None);
+        assert!(!format!("{result:?}").contains("fixture-value"));
+        input.model = "different".into();
+        assert_eq!(test(input).await.unwrap_err(), Error::Connection);
     }
 }

@@ -257,12 +257,14 @@ async fn voice_file_uses_the_live_path_and_counts_resumed_bytes_once() {
     let (installed, stage) = model.paths(dir.path()).unwrap();
     assert_eq!(installed, dir.path().join("whisper"));
     fs::create_dir(&installed).unwrap();
-    assert_eq!(inventory()["status"], "absent");
+    let cli_row = serde_json::to_value(inventory()).unwrap();
+    assert!(cli_row.get("selectable").is_none());
+    assert_eq!(cli_row["status"], "absent");
     fs::create_dir(&stage).unwrap();
     let name = &model.files[0].path;
     fs::write(stage.join(name), b"abc").unwrap();
-    assert_eq!(inventory()["status"], "partial");
-    assert_eq!(inventory()["downloaded"], 3);
+    assert_eq!(inventory().status, "partial");
+    assert_eq!(inventory().downloaded, 3);
     let (url, request) = server(
         "HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\n\r\ndef"
     ).await;
@@ -274,13 +276,13 @@ async fn voice_file_uses_the_live_path_and_counts_resumed_bytes_once() {
     assert_eq!(progress.bytes(), 6);
     assert!(!stage.exists());
     assert_eq!(fs::read(installed.join(name)).unwrap(), b"abcdef");
-    assert_eq!(inventory()["status"], "installed");
-    assert_eq!(inventory()["downloaded"], 6);
+    assert_eq!(inventory().status, "installed");
+    assert_eq!(inventory().downloaded, 6);
     let verify = Progress::default();
     model.verify(&installed, &verify).unwrap();
     assert_eq!(verify.bytes(), 6);
     fs::write(installed.join(name), b"short").unwrap();
-    assert_eq!(inventory()["status"], "incomplete");
+    assert_eq!(inventory().status, "incomplete");
 }
 
 #[tokio::test]

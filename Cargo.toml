@@ -96,6 +96,7 @@ nova-chrome-bridge = { path = "chrome/native-host" }
 sha2 = { version = "0.10.9", features = ["asm"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "=0.8.1", default-features = false }
 # Verified, user-triggered initial Nova.app setup. Only stored/deflated ZIPs
 # are needed; native ditto preserves app metadata and download quarantine.
 security-framework = "3.7"
@@ -202,6 +203,7 @@ objc2-vision = { version = "0.3", default-features = false, features = ["VNReque
 #                                      interop factory that gets us a capture
 #                                      item without WinAppSDK/consent prompts)
 [target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "=0.8.1", default-features = false }
 windows = { version = "0.58", features = [
     "Win32_System_LibraryLoader",
     "Win32_UI_Controls",
