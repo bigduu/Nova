@@ -1,6 +1,6 @@
 //! Desktop capabilities for Linux. X11 root coordinates are also the units
 //! used by XTEST, regardless of the application's GTK scale factor.
-//! Native Wayland windows can still use GIO and the Nova settings/panel UI.
+//! Wayland uses AT-SPI and per-client consented portal streams.
 mod accessibility;
 mod capture;
 mod input;
@@ -8,11 +8,13 @@ mod ocr;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod wayland;
 mod windows;
 
-pub use accessibility::focused_editable;
+pub use accessibility::{activate_wayland_button, focused_editable};
 pub use capture::{capture_live_window, display_size};
 pub use tree::{CachedElement, UiElement};
+pub use wayland::local_grant;
 pub use windows::{active_window, focus_window, window_at};
 
 use anyhow::{ensure, Context, Result};
@@ -20,24 +22,28 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 use x11rb::{connection::Connection, protocol::xproto::*, rust_connection::RustConnection};
 
-struct Desktop;
+#[derive(Debug, Default)]
+pub(crate) struct Desktop {
+    portal: wayland::Portal,
+}
+static LOCAL: std::sync::LazyLock<Desktop> = std::sync::LazyLock::new(Desktop::default);
 pub fn screen_capture() -> &'static dyn super::ScreenCapture {
-    &Desktop
+    &*LOCAL
 }
 pub fn input() -> &'static dyn super::InputInjector {
-    &Desktop
+    &*LOCAL
 }
 pub fn window_manager() -> &'static dyn super::WindowManager {
-    &Desktop
+    &*LOCAL
 }
 pub fn clipboard() -> &'static dyn super::Clipboard {
-    &Desktop
+    &*LOCAL
 }
 pub fn ocr() -> &'static dyn super::OcrEngine {
-    &Desktop
+    &*LOCAL
 }
 pub fn ui_tree() -> &'static dyn super::UiTree {
-    &Desktop
+    &*LOCAL
 }
 
 x11rb::atom_manager! {
@@ -55,7 +61,8 @@ struct X11 {
     atoms: Atoms,
 }
 
-const WAYLAND: &str = "Desktop capture and global input require an X11 session. Wayland does not grant access to other apps via XWayland.";
+const WAYLAND: &str =
+    "X11-specific operation unavailable on Wayland. Use a shared monitor or an accessible control.";
 /// Detect the graphical session independently of GTK's chosen backend.
 pub fn is_wayland() -> bool {
     use std::env;

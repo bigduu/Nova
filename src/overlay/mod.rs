@@ -139,7 +139,7 @@ impl Foreground {
     }
 }
 struct Ui {
-    target: std::cell::Cell<Option<Foreground>>,
+    target: std::rc::Rc<std::cell::Cell<Option<Foreground>>>,
     handle: tokio::runtime::Handle,
     active: RefCell<Option<Active>>,
     views: RefCell<watch::Receiver<View>>,
@@ -156,6 +156,11 @@ impl Ui {
         }
     }
     fn capture_target(&self) {
+        #[cfg(target_os = "linux")]
+        if nova::platform::linux::is_wayland() {
+            // GTK samples before focus moves into the input field.
+            return;
+        }
         self.target.set(Foreground::current(self.target.get()));
     }
     fn latest(&self) -> Option<View> {
@@ -273,6 +278,13 @@ fn failure_message(target: Option<Foreground>, goal: &str, error: &anyhow::Error
     if goal.len() > 8192 {
         tr("Please shorten your request.", "请把要求写短一些。")
     } else if target.is_none() && live::direct_request(goal) {
+        #[cfg(target_os = "linux")]
+        if nova::platform::linux::is_wayland() {
+            return tr(
+                "No active accessible window. Try nova live --window with its title.",
+                "未识别到活动窗口。请用 nova live --window 指定窗口标题。",
+            );
+        }
         tr(
             "Switch to the app first, then ask again.",
             "请先切到要操作的应用，再告诉我需要做什么。",
@@ -396,13 +408,6 @@ impl Turn {
                 "我可以在本机点击指定按钮。回答问题需要先配置模型。",
             )
             .into());
-        }
-        #[cfg(target_os = "linux")]
-        if nova::platform::linux::is_wayland() {
-            return Ok(tr(
-                "Desktop control requires an X11 session. Chat and browser launches are available on Wayland.",
-                "桌面操作需要 X11 会话。Wayland 下可以聊天和打开浏览器。",
-            ).into());
         }
         let target = target.context(tr(
             "Switch to the app first, then ask again.",

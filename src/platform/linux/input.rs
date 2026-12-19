@@ -5,6 +5,7 @@ use crate::{
     tools::input::InputTarget,
 };
 use anyhow::{bail, ensure, Result};
+use serde_json::json;
 use x11rb::protocol::{xproto::*, xtest::ConnectionExt as _};
 
 fn input<T>(f: impl FnOnce(&X11) -> Result<T>) -> Native<T> {
@@ -62,7 +63,7 @@ fn combo(keys: &str) -> Result<String> {
                         result.push(key.to_uppercase());
                         continue;
                     }
-                    _ => bail!("unsupported X11 key"),
+                    _ => bail!("unsupported keyboard key"),
                 }
             }
         };
@@ -71,6 +72,39 @@ fn combo(keys: &str) -> Result<String> {
     ensure!(main, "expected a main key");
     Ok(result.join("+"))
 }
+// XKB is already a GTK dependency. Use its canonical key names for the
+// same shortcuts accepted on X11 without connecting to an X server.
+#[link(name = "xkbcommon")]
+unsafe extern "C" {
+    fn xkb_keysym_from_name(name: *const std::ffi::c_char, flags: u32) -> u32;
+    fn xkb_utf32_to_keysym(codepoint: u32) -> u32;
+}
+fn chord(keys: &str) -> Native<Vec<u32>> {
+    let names = combo(keys).map_err(|e| NovaError::Input(e.to_string()))?;
+    let mut symbols = Vec::new();
+    for name in names.split('+') {
+        let name = std::ffi::CString::new(name).expect("normalized key");
+        // SAFETY: name remains a valid NUL-terminated string throughout the call.
+        let sym = unsafe { xkb_keysym_from_name(name.as_ptr(), 0) };
+        if sym == 0 || symbols.contains(&sym) {
+            return Err(NovaError::Input("unknown or repeated key".into()));
+        }
+        symbols.push(sym);
+    }
+    Ok(symbols)
+}
+fn symbols(text: &str) -> Native<Vec<u32>> {
+    text.chars()
+        .map(|c| match c {
+            '\n' | '\r' => Ok(0xff0d),
+            '\t' => Ok(0xff09),
+            c if c.is_control() => Err(NovaError::Input("unsupported control character".into())),
+            // SAFETY: Rust char is a valid Unicode scalar, no pointers involved.
+            c => Ok(unsafe { xkb_utf32_to_keysym(c as u32) }),
+        })
+        .collect()
+}
+
 impl X11 {
     fn coords(&self, x: f64, y: f64) -> Result<(i16, i16)> {
         let (w, h) = self.dimensions()?;
@@ -170,32 +204,72 @@ impl X11 {
 }
 impl InputInjector for Desktop {
     fn mouse_move(&self, x: f64, y: f64) -> Native<()> {
+        if is_wayland() {
+            return self
+                .portal
+                .input(InputTarget::Global, json!({"op":"move","x":x,"y":y}));
+        }
         input(|s| s.motion(s.coords(x, y)?))
     }
     fn cursor_position(&self) -> Native<(f64, f64)> {
+        if is_wayland() {
+            return Err(NovaError::Input(
+                "Wayland does not expose the global cursor position".into(),
+            ));
+        }
         input(|s| {
             let (x, y) = s.position()?;
             Ok((x.into(), y.into()))
         })
     }
     fn left_click_at(&self, x: f64, y: f64, t: InputTarget) -> Native<()> {
+        if is_wayland() {
+            return self
+                .portal
+                .input(t, json!({"op":"click","x":x,"y":y,"button":272,"count":1}));
+        }
         input(|s| s.buttons(x, y, t, 1, 1))
     }
     fn right_click_at(&self, x: f64, y: f64, t: InputTarget) -> Native<()> {
+        if is_wayland() {
+            return self
+                .portal
+                .input(t, json!({"op":"click","x":x,"y":y,"button":273,"count":1}));
+        }
         input(|s| s.buttons(x, y, t, 3, 1))
     }
     fn double_click_at(&self, x: f64, y: f64, t: InputTarget) -> Native<()> {
+        if is_wayland() {
+            return self
+                .portal
+                .input(t, json!({"op":"click","x":x,"y":y,"button":272,"count":2}));
+        }
         input(|s| s.buttons(x, y, t, 1, 2))
     }
     fn scroll_at(&self, x: f64, y: f64, lines: i32, t: InputTarget) -> Native<()> {
+        if is_wayland() {
+            return self
+                .portal
+                .input(t, json!({"op":"scroll","x":x,"y":y,"lines":lines}));
+        }
         input(|s| s.buttons(x, y, t, if lines > 0 { 4 } else { 5 }, lines.unsigned_abs()))
     }
     fn key_combo(&self, keys: &str, t: InputTarget) -> Native<()> {
+        if is_wayland() {
+            return self
+                .portal
+                .input(t, json!({"op":"keys","keysyms":chord(keys)?}));
+        }
         input(|s| s.keyboard(t, &["key", "--clearmodifiers", &combo(keys)?], &[]))
     }
     fn type_text(&self, text: &str, t: InputTarget) -> Native<()> {
         if text.is_empty() {
             return Ok(());
+        }
+        if is_wayland() {
+            return self
+                .portal
+                .input(t, json!({"op":"type","keysyms":symbols(text)?}));
         }
         input(|s| {
             ensure!(!text.contains('\0'), "NUL cannot be typed on X11");
@@ -240,6 +314,13 @@ impl Clipboard for Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn portal_keysyms() {
+        assert_eq!(chord("Ctrl+Shift+T").unwrap(), [0xffe3, 0xffe1, 0x74]);
+        assert_eq!(symbols("A中\n").unwrap(), [65, 0x01004e2d, 0xff0d]);
+        assert!(symbols("\0").is_err());
+        assert!(chord("Ctrl+ctrl+a").is_err());
+    }
     #[test]
     fn combo_allows_only_a_chord() {
         assert_eq!(combo("Ctrl+Shift+T").unwrap(), "Control_L+Shift_L+t");

@@ -2,11 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-**让 MCP Agent 操作 macOS、Windows 或 Linux 桌面。** Nova 提供截图、OCR、键鼠输入、剪贴板、窗口管理和无障碍控件操作。Linux 桌面版从源码构建，支持 X11。Wayland 上可以使用原生模型中心和浮窗对话。
+**让 MCP Agent 操作 macOS、Windows 或 Linux 桌面。** Nova 提供截图、OCR、键鼠输入、剪贴板、窗口管理和无障碍控件操作。Linux 桌面版从源码构建，支持 X11 和 Wayland。
 
 [下载](https://github.com/bigduu/Nova/releases/latest) · [Bodhi](https://github.com/bigduu/Zenith) 组件之一 · [Bodhi 桌面版](https://github.com/bigduu/Bodhi-AI/releases/latest) · [MIT 开源](LICENSE)
 
-- **操作你正在用的真实桌面，不是虚拟机**：支持 macOS 14+（Apple Silicon 和 Intel）、Windows x64/ARM64 和 Linux X11。
+- **操作你正在用的真实桌面，不是虚拟机**：支持 macOS 14+（Apple Silicon 和 Intel）、Windows x64/ARM64 和 Linux（X11 和 Wayland）。
 - **先看清再点击**：读取 Accessibility/UIA 控件，使用 Apple Vision 或 Windows OCR
   识别文字，支持单窗口截图和局部放大。点击坐标按截图的像素空间给出，再映射回屏幕。
 - **什么文字都能输入**：键盘输入支持完整 Unicode，包括中文、日文、韩文和 emoji。
@@ -350,7 +350,15 @@ nova overlay
 - **模型中心**使用 NSH 的 GTK 窗口。可下载、续传和校验模型，连接 Bamboo 或兼容 OpenAI 的 HTTP 服务（SSE 或 JSON）。在 Linux 上运行本地模型需连接本机推理服务。Apple Silicon 推理脚本和语音听写不适用。保存密钥需要会话 D-Bus 和已解锁的 Secret Service 密钥环，也可在配置文件中指定环境变量名。
 - **浮窗**支持拖动、单击展开、回车发送、Esc 停止或收起。右键点图标打开模型中心或退出。Ctrl+Enter 确认当前步骤，Ctrl+Q 退出。X11 下 Nova 请求窗口管理器置顶。
 - **X11 桌面操作**需要 XTEST 和支持 EWMH 的窗口管理器。用 `nova --selftest` 检查截图、窗口和指针。键鼠事件发给前台窗口。Live 每次执行前复核目标，输入文字还需通过 AT-SPI 验证焦点。无障碍控件读取和按钮操作使用系统 Python 的 AT-SPI 绑定，OCR 使用 Tesseract。可先用 `nova live --window "窗口标题" --local-only "点击 保存"` 预览。
-- **Wayland** 支持窗口、对话和浏览器启动。全局截图和键鼠控制需要登录原生 X11 会话，XWayland 不提供这些能力。Wayland 剪贴板需要 `wl-clipboard`，置顶行为由合成器决定。
+- **Wayland 无障碍操作**通过 AT-SPI 读取窗口和控件、激活按钮、填写普通输入框。应用需要提供无障碍信息。浮窗使用应用报告的活动窗口。无法识别时，用 `nova live --window "窗口标题" --local-only "点击 保存"` 预览，增加 `--execute` 后逐步确认。Live 只按按钮名称操作。无障碍坐标相对于窗口，不能用于屏幕点击。
+- **Wayland 截图和键鼠**需要 PipeWire 和桌面对应的 XDG Desktop Portal 后端。安装下方依赖，用 `nova --selftest` 单独检查一次。实际使用时启动 `nova mcp`，首次调用 `screenshot` 时省略 `window` 并设 `marks=false`，在系统弹窗选择一台显示器。每个 MCP 会话单独申请权限。截图结果会说明键盘和鼠标各自是否可用。只提供 ScreenCast 时仍可截图、缩放和 OCR。
+- **操作范围**由系统授权决定。点击、移动和滚动使用最新截图的像素坐标，键盘发给当前焦点应用。复杂文字优先用 `ax_set_value`，按键效果取决于键盘布局和合成器。Wayland 不提供任意窗口截图、全局指针查询或后台键鼠注入。置顶由合成器决定。可通过桌面共享指示器停止共享，Nova 不保存授权，也不会改用 XWayland。
+
+```sh
+sudo apt install xdg-desktop-portal pipewire wl-clipboard gstreamer1.0-pipewire \
+  gstreamer1.0-plugins-base python3-gst-1.0 gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0
+```
+
 - **无界面构建**省略 `--features linux-desktop` 即可。现有 Docker 镜像仍只提供无界面模式。
 
 ### 其他平台

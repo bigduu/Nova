@@ -50,7 +50,7 @@ struct Cli {
     addr: String,
 
     /// Self-test: do a direct capture (no MCP server) and print timing, then exit.
-    /// On Linux, check X11 display capture, window enumeration and the cursor.
+    /// Check the X11 desktop or request a Wayland monitor and input grant.
     #[arg(long)]
     selftest: bool,
 
@@ -1127,7 +1127,7 @@ fn log_platform_permissions() {
 #[cfg(not(nova_desktop))]
 const PLATFORM_DIAG: &str = "this is a headless nova build. For Linux desktop support build with --features linux-desktop (GTK 4.14+).";
 #[cfg(all(target_os = "linux", feature = "linux-desktop"))]
-const PLATFORM_DIAG: &str = "Linux desktop build: GTK windows use X11 or Wayland. Desktop capture and input require a native X11 session.";
+const PLATFORM_DIAG: &str = "Linux desktop build: GTK windows use X11 or Wayland. Wayland uses ScreenCast for capture and RemoteDesktop for input.";
 
 /// Nothing to bootstrap: no window-server connection (macOS) and no DPI
 /// awareness to declare (Windows).
@@ -1155,6 +1155,15 @@ async fn run_selftest() -> Result<()> {
     let capture = nova::platform::screen_capture()
         .capture_display()
         .map_err(anyhow::Error::msg)?;
+    if nova::platform::linux::is_wayland() {
+        println!(
+            "Wayland monitor {:?}, captured {:?} pixels, portal access = {}",
+            capture.view.region,
+            capture.image.dimensions(),
+            nova::platform::linux::local_grant()
+        );
+        return Ok(());
+    }
     let windows = nova::platform::window_manager()
         .list_windows()
         .map_err(anyhow::Error::msg)?;

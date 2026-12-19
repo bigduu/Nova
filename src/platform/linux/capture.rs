@@ -153,6 +153,9 @@ pub fn capture_live_window(pid: i32, id: u64) -> Result<RawCapture, String> {
 
 impl ScreenCapture for Desktop {
     fn capture_display(&self) -> Result<RawCapture, String> {
+        if super::is_wayland() {
+            return self.portal.capture(None);
+        }
         X11::connect()
             .and_then(|x| {
                 let (w, h) = x.dimensions()?;
@@ -161,6 +164,9 @@ impl ScreenCapture for Desktop {
             .map_err(|e| e.to_string())
     }
     fn capture_region(&self, rect: (f64, f64, f64, f64)) -> Result<RawCapture, String> {
+        if super::is_wayland() {
+            return self.portal.capture(Some(rect));
+        }
         X11::connect()
             .and_then(|x| {
                 let (w, h) = x.dimensions()?;
@@ -169,6 +175,9 @@ impl ScreenCapture for Desktop {
             .map_err(|e| e.to_string())
     }
     fn capture_window(&self, query: &str) -> Result<RawCapture, String> {
+        if super::is_wayland() {
+            return Err("Wayland cannot capture a window by name. Omit window to share a monitor or use ax_read".into());
+        }
         X11::connect()
             .and_then(|x| {
                 let q = query.trim().to_lowercase();

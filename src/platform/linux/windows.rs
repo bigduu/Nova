@@ -1,4 +1,4 @@
-use super::{Desktop, X11};
+use super::{accessibility, is_wayland, Desktop, X11};
 use crate::{
     error::NovaError,
     platform::{WindowHandle, WindowManager},
@@ -135,18 +135,33 @@ impl X11 {
     }
 }
 
-/// Focused X11 client, excluding WM frames.
+/// An active AT-SPI frame or the focused X11 client, excluding WM frames.
 pub fn active_window() -> Option<(i32, u64)> {
+    if is_wayland() {
+        let windows =
+            accessibility::wayland_windows(Instant::now() + Duration::from_millis(450)).ok()?;
+        let mut active = windows.into_iter().filter(|w| w.active);
+        let w = active.next()?;
+        return active.next().is_none().then_some((w.pid, w.id));
+    }
     X11::connect().ok()?.focused()
 }
 /// The topmost X11 client at a global screen point.
 pub fn window_at(x: i32, y: i32) -> Option<(i32, u64)> {
+    if is_wayland() {
+        return None;
+    }
     X11::connect()
         .ok()?
         .owner_at(x.try_into().ok()?, y.try_into().ok()?)
 }
 /// Request foreground ownership for the exact X11 client and wait for the WM.
 pub fn focus_window(pid: i32, id: u64) -> Result<(), String> {
+    if is_wayland() {
+        return (active_window() == Some((pid, id)))
+            .then_some(())
+            .ok_or_else(|| "Bring the selected Wayland window to the foreground first".into());
+    }
     X11::connect()
         .and_then(|x| x.focus(pid, id))
         .map_err(|e| e.to_string())
@@ -165,12 +180,16 @@ fn matches_app(app: &gio::AppInfo, name: &str) -> bool {
 fn launch(name: &str) -> Result<()> {
     let name = name.trim();
     ensure!(!name.is_empty(), "missing application name");
-    if let Ok(windows) = super::window_manager().list_windows() {
-        if let Some(window) = windows
-            .into_iter()
-            .find(|w| w.pid > 0 && w.app_name.eq_ignore_ascii_case(name))
-        {
-            return X11::connect()?.focus(window.pid, window.id);
+    // On Wayland let the installed application's activation protocol decide
+    // whether to present an existing window or open a new one.
+    if !is_wayland() {
+        if let Ok(windows) = super::window_manager().list_windows() {
+            if let Some(window) = windows
+                .into_iter()
+                .find(|w| w.pid > 0 && w.app_name.eq_ignore_ascii_case(name))
+            {
+                return X11::connect()?.focus(window.pid, window.id);
+            }
         }
     }
     let mut matches = gio::AppInfo::all()
@@ -196,6 +215,11 @@ fn launch(name: &str) -> Result<()> {
 }
 impl WindowManager for Desktop {
     fn list_windows(&self) -> Result<Vec<WindowHandle>, String> {
+        if is_wayland() {
+            return accessibility::wayland_windows(Instant::now() + Duration::from_secs(1))
+                .map(|windows| windows.into_iter().map(|w| w.handle()).collect())
+                .map_err(|e| e.to_string());
+        }
         X11::connect()
             .and_then(|x| x.windows())
             .map_err(|e| e.to_string())

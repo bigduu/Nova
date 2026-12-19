@@ -77,7 +77,7 @@ fn locate_with<E>(
 pub(super) struct Desktop {
     query: String,
     target: Target,
-    pub pointer: Pointer,
+    pub pointer: Option<Pointer>,
     panel_cancel: Option<tokio_util::sync::CancellationToken>,
     guarding_input: bool,
     #[cfg(target_os = "macos")]
@@ -90,12 +90,20 @@ impl Desktop {
             tokio::task::spawn_blocking(move || locate(&query).map(|target| (query, target)))
                 .await??;
         eprintln!("Selected window {} (PID {})", target.id, target.pid);
+        #[cfg(target_os = "linux")]
+        let semantic = platform::linux::is_wayland();
+        #[cfg(not(target_os = "linux"))]
+        let semantic = false;
         Ok(Self {
             query,
             target,
-            pointer: Pointer(platform::input().cursor_position()?),
+            pointer: if semantic {
+                None
+            } else {
+                Some(Pointer(platform::input().cursor_position()?))
+            },
             panel_cancel: None,
-            guarding_input: true,
+            guarding_input: !semantic,
             #[cfg(target_os = "macos")]
             first_observation: true,
         })
@@ -135,6 +143,7 @@ impl Desktop {
     }
 
     async fn capture(&self) -> Result<Frame> {
+        ensure!(!self.semantic_only(), "Wayland Live requires accessible buttons. Use MCP screenshot without window for visual control.");
         let query = self.query.clone();
         let target = self.target;
         tokio::task::spawn_blocking(move || {
@@ -167,6 +176,25 @@ impl Desktop {
 }
 
 impl Window for Desktop {
+    fn semantic_only(&self) -> bool {
+        self.pointer.is_none()
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn activate_button(&self, name: &str) -> Result<()> {
+        let query = self.query.clone();
+        let expected = self.target;
+        let name = name.to_owned();
+        let cancel = self.panel_cancel.clone();
+        tokio::task::spawn_blocking(move || {
+            ensure!(locate(&query)? == expected, "selected window changed");
+            ensure!(!cancel.is_some_and(|c| c.is_cancelled()), "cancelled");
+            platform::linux::activate_wayland_button(expected.pid, expected.id, &name)
+                .map_err(anyhow::Error::msg)
+        })
+        .await?
+    }
+
     fn routine_scope(&self) -> Option<String> {
         #[cfg(target_os = "macos")]
         let path = platform::mac::geometry::proc_path(self.target.pid)?;
@@ -291,7 +319,7 @@ impl Window for Desktop {
             "cancelled"
         );
         if self.guarding_input {
-            self.pointer.check()?;
+            self.pointer.context("no pointer guard")?.check()?;
         }
         Ok(())
     }
@@ -299,7 +327,10 @@ impl Window for Desktop {
     // Allow the user to reach the panel. A new guard starts on explicit
     // approval, before the mandatory frame, control and ownership rechecks.
     fn approved(&mut self) -> Result<()> {
-        self.pointer = Pointer(platform::input().cursor_position()?);
+        if self.semantic_only() {
+            return self.check_pointer();
+        }
+        self.pointer = Some(Pointer(platform::input().cursor_position()?));
         self.guarding_input = true;
         self.check_pointer()
     }

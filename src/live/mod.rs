@@ -9,6 +9,8 @@ mod routines;
 mod semantic;
 mod stream;
 mod target;
+#[cfg(target_os = "linux")]
+mod wayland;
 use plan::{Controls, Plan};
 pub(crate) use preview::local_preview;
 use target::Target;
@@ -186,6 +188,13 @@ impl Action {
 }
 
 trait Window {
+    fn semantic_only(&self) -> bool {
+        false
+    }
+    #[cfg(target_os = "linux")]
+    async fn activate_button(&self, _name: &str) -> Result<()> {
+        bail!("no accessible button backend")
+    }
     fn routine_scope(&self) -> Option<String> {
         None
     }
@@ -453,7 +462,7 @@ async fn match_target(
         return Ok((plan, Some(planning_frame(window, options.execute).await?)));
     }
     let choose = Target::Match(options.goal.clone()).resolve(native, options);
-    let (name, frame) = if options.execute {
+    let (name, frame) = if options.execute && !window.semantic_only() {
         let (name, frame) = tokio::try_join!(choose, planning_frame(window, true))?;
         (name, Some(frame))
     } else {
@@ -499,7 +508,7 @@ async fn initial_plan(
     );
     if let Some(ui) = panel {
         let model = client.model(options).await?;
-        let prompt = if model.supports_vision() {
+        let prompt = if !window.semantic_only() && model.supports_vision() {
             tr(
                 "Share button labels and, if needed, window images for this task?",
                 "允许为这次操作发送按钮名称和必要的窗口截图？",
@@ -530,15 +539,19 @@ async fn initial_plan(
             model.choose_buttons(options, &labels).await
         }
     };
-    // Execution always requires a local frame for the approval guard.
+    // Visual execution requires a local frame for the approval guard.
     // Capture it during text planning. If vision is requested, ground the
     // proposal on this same frame. Re-capture after approval on every route.
-    let (plan, frame) = if options.execute {
+    let (plan, frame) = if options.execute && !window.semantic_only() {
         let (plan, frame) = tokio::try_join!(choose, planning_frame(window, true))?;
         (plan, Some(frame))
     } else {
         (choose.await?, None)
     };
+    ensure!(
+        !window.semantic_only() || plan.is_some(),
+        "Wayland Live requires an accessible button. Use MCP screenshot for visual control."
+    );
     if plan.is_none() {
         eprintln!("Button labels insufficient. Switching to visual planning.");
     }
@@ -578,6 +591,10 @@ async fn supervised(
     mut approval: impl tokio::io::AsyncBufRead + Unpin,
     mut panel: Option<&mut overlay::Turn>,
 ) -> Result<()> {
+    ensure!(
+        !window.semantic_only() || (!options.vision && !options.ocr),
+        "Wayland Live uses accessible buttons. Use MCP screenshot and OCR for a shared monitor."
+    );
     let discovery = std::time::Instant::now();
     window.check_pointer()?;
     let mut client = Planner::default();
@@ -634,6 +651,11 @@ async fn supervised(
             discovery.elapsed().as_millis()
         );
         return Ok(());
+    }
+
+    #[cfg(target_os = "linux")]
+    if window.semantic_only() {
+        return wayland::execute(options, window, plan, history, approval, panel).await;
     }
 
     let mut attempts = Vec::new();
@@ -1073,11 +1095,14 @@ pub async fn run(mut options: Options) -> Result<()> {
         let frame = planning_frame(&mut desktop, false).await?;
         return crate::models::inference::preview(model, &options.goal, &frame.jpeg).await;
     }
+    let Some(guard) = desktop.pointer else {
+        eprintln!("Wayland accessibility control. Press Ctrl-C to stop.");
+        return session(&options, &mut desktop, BufReader::new(tokio::io::stdin())).await;
+    };
     eprintln!(
         "Ready in {} ms. Move the pointer or press Ctrl-C to stop.",
         started.elapsed().as_millis()
     );
-    let guard = desktop.pointer;
     tokio::select! {
         biased;
         result = guard.watch() => result,

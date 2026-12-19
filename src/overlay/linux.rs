@@ -199,6 +199,21 @@ impl Panel {
 
     fn connect_events(self: &Rc<Self>) {
         let panel = self;
+        // A Wayland focus lookup involves AT-SPI. Only sample on approach,
+        // off the GTK thread, while the previous app still has focus.
+        if nova::platform::linux::is_wayland() {
+            let motion = gtk::EventControllerMotion::new();
+            motion.connect_enter(glib::clone!(
+                #[weak]
+                panel,
+                move |_, _, _| {
+                    if !panel.window.is_active() {
+                        panel.controls.borrow_mut().sample_wayland_window();
+                    }
+                }
+            ));
+            self.window.add_controller(motion);
+        }
         self.input.connect_activate(glib::clone!(
             #[weak]
             panel,

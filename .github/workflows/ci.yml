@@ -301,7 +301,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-4-dev libssl-dev pkg-config \
             libglib2.0-bin xdotool xclip xauth xvfb openbox fonts-dejavu-core dbus-x11 \
-            at-spi2-core python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0 libsecret-tools
+            at-spi2-core python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0 libsecret-tools \
+            weston python3-dbus python3-pil pipewire pipewire-bin wireplumber \
+            gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 python3-gst-1.0 \
+            gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-tools gstreamer1.0-x tesseract-ocr tesseract-ocr-eng
       - name: Lint desktop code
         run: cargo clippy --locked --features linux-desktop --all-targets -- -D warnings
       - name: Test Linux desktop and MCP
@@ -312,3 +315,7 @@ jobs:
         env:
           NOVA_ISOLATED_XVFB: "1"
         run: timeout 90 xvfb-run -a dbus-run-session -- /usr/bin/python3 scripts/test-linux-desktop.py target/debug/nova
+      - name: Exercise Wayland AT-SPI and Live under Weston
+        run: timeout 60 /usr/bin/python3 scripts/test-wayland-accessibility.py target/debug/nova
+      - name: Check Wayland grants and a private PipeWire stream
+        run: timeout 60 /usr/bin/python3 scripts/test-wayland-portal.py target/debug/nova

@@ -3,6 +3,7 @@
 use crate::platform::{
     CollectedUiNode, UiBounds, UiNode, UiNodeStates, UiNodeValue, UiPartialReason, UiReadCoverage,
     UiReadError, UiReadErrorKind as Kind, UiReadMode, UiSnapshot, UiSnapshotOptions, UiTarget,
+    WindowHandle,
 };
 use serde::Deserialize;
 use std::{
@@ -20,6 +21,7 @@ struct Tree {
 }
 #[derive(Deserialize)]
 struct Row {
+    id: Option<u64>,
     role: String,
     name: String,
     depth: usize,
@@ -34,7 +36,7 @@ fn unavailable() -> UiReadError {
 fn expired() -> UiReadError {
     UiReadError::new(Kind::TimedOut, "AT-SPI deadline expired")
 }
-fn selected(target: &UiTarget) -> Result<crate::platform::WindowHandle, UiReadError> {
+fn selected_x11(target: &UiTarget) -> Result<WindowHandle, UiReadError> {
     let id = target.window_id.ok_or_else(unavailable)?;
     let window = super::X11::connect()
         .and_then(|x| x.describe(id.try_into()?))
@@ -55,13 +57,8 @@ fn selected(target: &UiTarget) -> Result<crate::platform::WindowHandle, UiReadEr
     Ok(window)
 }
 
-fn run(
-    target: &UiTarget,
-    options: UiSnapshotOptions,
-    action: Option<serde_json::Value>,
-) -> Result<Vec<u8>, UiReadError> {
-    let window = selected(target)?;
-    let limit = options.deadline.saturating_duration_since(Instant::now());
+fn call(request: serde_json::Value, deadline: Instant) -> Result<Vec<u8>, UiReadError> {
+    let limit = deadline.saturating_duration_since(Instant::now());
     if limit.as_millis() == 0 {
         return Err(expired());
     }
@@ -79,17 +76,20 @@ fn run(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| unavailable())?;
-    let request = serde_json::json!({"title":window.title, "pid":window.pid,
-        "content":options.mode.includes_content(), "nodes":options.max_nodes.min(1024),
-        "chars":options.max_chars.min(65536), "action":action});
     let sent = child
         .stdin
         .take()
         .unwrap()
         .write_all(request.to_string().as_bytes());
     let output = child.wait_with_output().map_err(|_| unavailable())?;
-    if Instant::now() >= options.deadline {
+    if Instant::now() >= deadline {
         return Err(expired());
+    }
+    if output.status.code() == Some(3) {
+        return Err(UiReadError::new(
+            Kind::TargetNotFound,
+            "AT-SPI target missing, changed or ambiguous",
+        ));
     }
     if sent.is_err() || !output.status.success() {
         return Err(unavailable());
@@ -97,25 +97,95 @@ fn run(
     Ok(output.stdout)
 }
 
+#[derive(Deserialize)]
+pub(super) struct WaylandWindow {
+    pub id: u64,
+    pub pid: i32,
+    pub title: String,
+    pub app_name: String,
+    pub active: bool,
+    width: i32,
+    height: i32,
+}
+
+impl WaylandWindow {
+    pub fn handle(self) -> WindowHandle {
+        // Client-local coordinates only. There is no global origin or
+        // stacking order in AT-SPI, and no link to any portal stream.
+        WindowHandle {
+            id: self.id,
+            pid: self.pid,
+            title: self.title,
+            app_name: self.app_name,
+            x: 0.,
+            y: 0.,
+            width: self.width.into(),
+            height: self.height.into(),
+            is_visible: true,
+        }
+    }
+}
+
+pub(super) fn wayland_windows(deadline: Instant) -> Result<Vec<WaylandWindow>, UiReadError> {
+    let data = call(serde_json::json!({"list_windows": true}), deadline)?;
+    serde_json::from_slice(&data).map_err(|_| unavailable())
+}
+
+fn run(
+    target: &UiTarget,
+    options: UiSnapshotOptions,
+    action: Option<serde_json::Value>,
+) -> Result<(Vec<u8>, Option<WindowHandle>), UiReadError> {
+    let mut request = serde_json::json!({"pid":target.pid,
+        "content":options.mode.includes_content(), "nodes":options.max_nodes.min(1024),
+        "chars":options.max_chars.min(65536), "action":action});
+    let window = if super::is_wayland() {
+        let id = target
+            .window_id
+            .filter(|&id| id > 0)
+            .ok_or_else(unavailable)?;
+        request["id"] = id.into();
+        request["title"] = serde_json::json!(target.window_title);
+        request["bounds"] = serde_json::json!(target.bounds.map(UiBounds::as_tuple));
+        None
+    } else {
+        let w = selected_x11(target)?;
+        request["title"] = serde_json::json!(w.title);
+        Some(w)
+    };
+    Ok((call(request, options.deadline)?, window))
+}
+
 pub(super) fn read_snapshot(
     target: &UiTarget,
     options: UiSnapshotOptions,
 ) -> Result<UiSnapshot, UiReadError> {
-    let window = selected(target)?;
-    let data = run(target, options, None)?;
+    let (data, window) = run(target, options, None)?;
     let tree: Tree = serde_json::from_slice(&data).map_err(|_| unavailable())?;
-    let current = selected(target)?;
-    if current.title != window.title
-        || current.x != window.x
-        || current.y != window.y
-        || current.width != window.width
-        || current.height != window.height
-        || tree.size.iter().any(|v| *v <= 0)
-    {
+    if tree.size.iter().any(|v| *v <= 0) {
         return Err(unavailable());
     }
-    let sx = window.width / f64::from(tree.size[0]);
-    let sy = window.height / f64::from(tree.size[1]);
+    let (origin_x, origin_y, sx, sy) = if let Some(window) = window {
+        let current = selected_x11(target)?;
+        if current.title != window.title
+            || current.x != window.x
+            || current.y != window.y
+            || current.width != window.width
+            || current.height != window.height
+        {
+            return Err(unavailable());
+        }
+        (
+            window.x,
+            window.y,
+            window.width / f64::from(tree.size[0]),
+            window.height / f64::from(tree.size[1]),
+        )
+    } else {
+        // The helper checks the selected window's identity and client size
+        // before walking and again before returning or performing an action.
+        (0., 0., 1., 1.)
+    };
     let mut reason = tree.partial.as_deref().map(|s| match s {
         "nodes" => UiPartialReason::NodeLimit,
         "chars" => UiPartialReason::CharacterLimit,
@@ -139,6 +209,7 @@ pub(super) fn read_snapshot(
             handle: actionable.then(|| {
                 Box::new(Button {
                     target: target.clone(),
+                    id: row.id,
                     name: row.name.clone(),
                     rect: row.rect,
                     deadline: Cell::new(None),
@@ -160,8 +231,8 @@ pub(super) fn read_snapshot(
                     ..Default::default()
                 },
                 bounds: Some(UiBounds {
-                    x: window.x + x * sx,
-                    y: window.y + y * sy,
+                    x: origin_x + x * sx,
+                    y: origin_y + y * sy,
                     width: width * sx,
                     height: height * sy,
                 }),
@@ -186,15 +257,33 @@ pub(super) fn read_snapshot(
     })
 }
 
-pub fn focused_editable(pid: i32, id: u64) -> bool {
-    let target = UiTarget {
+fn window_target(pid: i32, id: u64) -> UiTarget {
+    UiTarget {
         pid,
         window_id: Some(id),
         app_name: String::new(),
         window_title: String::new(),
         bounds: None,
         document_url: None,
-    };
+    }
+}
+
+/// Re-resolve an exact Live label inside the selected AT-SPI window. This
+/// invokes the accessible action directly, without using screen coordinates.
+pub fn activate_wayland_button(pid: i32, id: u64, label: &str) -> Result<(), String> {
+    if !super::is_wayland() || pid <= 0 || id == 0 || label.trim().is_empty() {
+        return Err("An exact Wayland window and button label are required".into());
+    }
+    action(
+        &window_target(pid, id),
+        serde_json::json!({"operation":"click", "name":label, "exact":true}),
+        Instant::now() + Duration::from_secs(1),
+    )
+    .map(|_| ())
+}
+
+pub fn focused_editable(pid: i32, id: u64) -> bool {
+    let target = window_target(pid, id);
     let options = UiSnapshotOptions {
         mode: UiReadMode::Interactive,
         max_nodes: 128,
@@ -235,6 +324,7 @@ pub(super) fn action(
 #[derive(Debug, Clone)]
 struct Button {
     target: UiTarget,
+    id: Option<u64>,
     name: String,
     rect: [i32; 4],
     deadline: Cell<Option<Instant>>,
@@ -249,13 +339,26 @@ impl crate::platform::ElementHandle for Button {
         let deadline = self.deadline.take().ok_or("button was not prepared")?;
         action(
             &self.target,
-            serde_json::json!({"operation":"click","name":self.name,"rect":self.rect}),
+            serde_json::json!({"operation":"click","name":self.name,"rect":self.rect,"id":self.id}),
             deadline,
         )?;
         Ok("click")
     }
     fn is_alive(&self) -> bool {
-        selected(&self.target).is_ok()
+        if super::is_wayland() {
+            let Some(deadline) = self.deadline.get() else {
+                return false;
+            };
+            return wayland_windows(deadline).is_ok_and(|windows| {
+                windows.iter().any(|w| {
+                    Some(w.id) == self.target.window_id
+                        && w.pid == self.target.pid
+                        && (self.target.window_title.is_empty()
+                            || w.title == self.target.window_title)
+                })
+            });
+        }
+        selected_x11(&self.target).is_ok()
     }
     fn current_center(&self) -> Option<(f64, f64)> {
         None

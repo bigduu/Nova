@@ -27,12 +27,18 @@ def fixture():
     entry = Gtk.Entry()
     password = Gtk.PasswordEntry()
     password.set_text("do-not-disclose")
+    entry.update_property([Gtk.AccessibleProperty.LABEL], ["Nova field"])
+    password.update_property([Gtk.AccessibleProperty.LABEL], ["Secret field"])
+
     def clicked(_):
         status.set_label("Finished" if status.get_label() == "Waiting" else "Activated")
 
     button.connect("clicked", clicked)
     for widget in (button, status, entry, password):
         box.append(widget)
+    if os.environ.get("GDK_BACKEND") == "wayland":
+        box.append(Gtk.Button(label="Launch another"))
+        entry.connect("changed", lambda e: status.set_label("Edited") if e.get_text() == "测试" else None)
     window.set_child(box)
     window.present()
     GLib.MainLoop().run()
@@ -77,7 +83,7 @@ def desktop(nova):
         assert width() > 250
 
 
-def verify(nova, client):
+def mcp_tools(client):
     serial = 0
 
     def rpc(method, **params):
@@ -102,6 +108,11 @@ def verify(nova, client):
     rpc("initialize", protocolVersion="2024-11-05", capabilities={},
         clientInfo={"name": "linux-test", "version": "1"})
     rpc("notifications/initialized")
+    return rpc, call
+
+
+def verify(nova, client):
+    rpc, call = mcp_tools(client)
     window = wait_for_window(TITLE)
     sp.run(["xdotool", "windowactivate", "--sync", window], check=True)
     time.sleep(.6)

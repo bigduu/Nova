@@ -4,13 +4,12 @@
 
 **Control macOS, Windows and Linux desktops through MCP.** Nova provides
 screenshots, OCR, input, clipboard access, window management and accessibility
-actions. Build the Linux desktop edition from source for X11 control or use
-the native model center and floating chat window on Wayland.
+actions. Build the Linux desktop edition from source for X11 and Wayland.
 
 [Releases](https://github.com/bigduu/Nova/releases/latest) · Part of [Bodhi](https://github.com/bigduu/Zenith) · [Bodhi desktop app](https://github.com/bigduu/Bodhi-AI/releases/latest) · [MIT](LICENSE)
 
 - **Your real desktop, not a VM:** macOS 14+ (Apple Silicon and Intel),
-  Windows x64/ARM64 and Linux X11.
+  Windows x64/ARM64 and Linux (X11 and Wayland).
 - **Reads before it clicks:** Accessibility/UIA controls, Apple Vision or
   Windows OCR, and per-window screenshots with zoom. Clicks are given in the
   screenshot's pixel space and mapped back to the screen.
@@ -439,7 +438,15 @@ nova overlay
 - **Model center** runs in a native NSH GTK window. Download, resume or verify model files and select Bamboo or an OpenAI-compatible HTTP endpoint (SSE or JSON). For local inference connect a local server. The Apple silicon inference scripts and voice input are unavailable on Linux. Saving keys requires a D-Bus session and an unlocked Secret Service keyring. You can also configure an environment variable name.
 - **Floating panel** supports dragging, click to expand, Enter to submit and Esc to cancel or fold. Right-click the logo for settings or quit. Ctrl+Enter approves one step and Ctrl+Q quits. Nova requests always-on-top from the X11 window manager.
 - **X11** requires XTEST and an EWMH window manager. Run `nova --selftest` to check capture, windows and pointer. Input uses the foreground desktop. Live rechecks window ownership before input and requires a verified editable field for typing. AT-SPI reads controls and activates buttons via system Python bindings. Install Tesseract language packs for OCR. Preview with `nova live --window "Window title" --local-only "Click Save"`.
-- **Wayland** supports the settings window, chat and browser launch. Global capture and input require a native X11 session, including when XWayland is present. Clipboard access needs `wl-clipboard`. The compositor controls stacking.
+- **Wayland accessibility** uses AT-SPI to inspect windows, activate buttons and fill ordinary text fields in apps exposing accessible controls. The panel uses the active window reported by the app. If it is unavailable, preview with `nova live --window "Window title" --local-only "Click Save"` and add `--execute` to approve each step. Live operates on named buttons. AT-SPI bounds are relative to the window and cannot be used for screen clicks.
+- **Wayland capture and input** require PipeWire and the XDG Desktop Portal backend for your desktop. Install the packages below. Run `nova --selftest` for an independent check. In `nova mcp`, call `screenshot` without `window` and with `marks=false`, then select one monitor in the system dialog. Each MCP session uses its own grant. Screenshot results report pointer and keyboard availability. ScreenCast alone enables capture, zoom and OCR.
+- **Input scope** follows the grant. Move, click and scroll in the latest image's pixels. Keyboard events go to the focused app. Prefer `ax_set_value` for complex text because key handling depends on the layout and compositor. Named window capture, global pointer queries and background key or pointer injection are unavailable on Wayland. The compositor controls stacking. Stop sharing via the desktop indicator. Nova does not persist grants or fall back to XWayland.
+
+```sh
+sudo apt install xdg-desktop-portal pipewire wl-clipboard gstreamer1.0-pipewire \
+  gstreamer1.0-plugins-base python3-gst-1.0 gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0
+```
+
 - **Headless servers** can omit the feature. The Docker image still builds without GTK.
 
 ### Other platforms
