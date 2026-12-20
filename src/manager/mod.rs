@@ -8,6 +8,8 @@ mod ui;
 
 pub(crate) use launch::open;
 
+#[cfg(target_os = "linux")]
+use nsh_platform_linux as platform;
 #[cfg(target_os = "macos")]
 use nsh_platform_macos as platform;
 #[cfg(windows)]
@@ -20,6 +22,7 @@ use tokio::runtime::{Handle, Runtime};
 // NSH creates its Rust root on the engine thread. The standalone settings
 // process owns one runtime for the lifetime of its desktop event loop.
 static BACKGROUND: OnceLock<Handle> = OnceLock::new();
+const APP_ID: &str = "com.bigduu.nova.settings";
 
 #[component]
 fn ModelCenter() -> impl IntoElement {
@@ -44,6 +47,13 @@ fn ModelCenter() -> impl IntoElement {
             // A tray action or a nonactivating Live panel can open a visible
             // window while macOS leaves keyboard focus in the previous app.
             desktop::current_window().focus();
+            #[cfg(target_os = "linux")]
+            {
+                // NSH delegates subsequent desktop launches to the running
+                // instance. Its host is invisible, so focus the content window.
+                let window = desktop::current_window();
+                desktop::on_reopen(move || window.focus());
+            }
             ui::center(
                 controller::Controller::new(BACKGROUND.get().expect("Nova runtime").clone()),
                 zh,
@@ -52,12 +62,21 @@ fn ModelCenter() -> impl IntoElement {
 }
 
 pub(crate) fn run(runtime: &Runtime) -> anyhow::Result<()> {
+    #[cfg(target_os = "linux")]
+    anyhow::ensure!(
+        ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty())),
+        "Nova settings requires a running X11 or Wayland desktop session"
+    );
     anyhow::ensure!(
         BACKGROUND.set(runtime.handle().clone()).is_ok(),
         "model center already running"
     );
     let options = platform::AppOptions {
-        app_id: "com.bigduu.nova.settings".into(),
+        app_id: APP_ID.into(),
+        #[cfg(target_os = "linux")]
+        single_instance: true,
         title: "Nova".into(),
         size: (888, 710),
         ..Default::default()
@@ -66,6 +85,8 @@ pub(crate) fn run(runtime: &Runtime) -> anyhow::Result<()> {
         platform::AppSource::Rust(platform::Root::of::<ModelCenter>()),
         options,
     );
+    #[cfg(target_os = "linux")]
+    let code = std::process::ExitCode::from(code);
     anyhow::ensure!(
         code == std::process::ExitCode::SUCCESS,
         "could not open Nova model center"

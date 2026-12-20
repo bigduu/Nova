@@ -4,16 +4,14 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-**Let any MCP agent use your real Mac or Windows apps.** Nova is a single Rust
-binary, with no Python runtime, that gives Claude Desktop, Cursor, Codex, Claude
-Code and other MCP clients screenshots, native OCR, keyboard and mouse input,
-clipboard access, window/app control and Accessibility/UIA actions on macOS and
-Windows.
+**Control macOS, Windows and Linux desktops through MCP.** Nova provides
+screenshots, OCR, input, clipboard access, window management and accessibility
+actions. The Linux desktop edition supports X11 and Wayland.
 
 [Releases](https://github.com/bigduu/Nova/releases/latest) · Part of [Bodhi](https://github.com/bigduu/Zenith) · [Bodhi desktop app](https://github.com/bigduu/Bodhi-AI/releases/latest) · [MIT](LICENSE)
 
-- **Your real desktop, not a VM:** macOS 14+ (Apple Silicon and Intel) and
-  Windows x64/ARM64.
+- **Your real desktop, not a VM:** macOS 14+ (Apple Silicon and Intel),
+  Windows x64/ARM64 and Linux (X11 and Wayland).
 - **Reads before it clicks:** Accessibility/UIA controls, Apple Vision or
   Windows OCR, and per-window screenshots with zoom. Clicks are given in the
   screenshot's pixel space and mapped back to the screen.
@@ -424,7 +422,38 @@ confirmation, input and status verification. Set `BAMBOO_PORT` for a custom port
 | macOS 14+ (manual) | `nova-v<version>-universal-apple-darwin.tar.gz` from [Releases](https://github.com/bigduu/Nova/releases/latest) |
 | Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
 | Windows ARM64 | `nova-v<version>-aarch64-pc-windows-msvc.zip` |
-| Linux | Desktop control is not supported (headless protocol checks only) |
+| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.6/nova-v0.3.6-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.6/nova-v0.3.6-aarch64-unknown-linux-gnu.tar.gz) · [Setup](#linux-desktop) |
+
+### Linux desktop
+
+The prebuilt archives target Ubuntu 24.04 or compatible systems. Install GTK 4.14+, OpenSSL 3 and the runtime dependencies below. Extract the archive and run `./nova --selftest`.
+
+Use Rust 1.97+, GTK 4.14+ and an active desktop session. On Debian 13 or
+Ubuntu 24.04 run these commands from the Nova source directory.
+
+```sh
+sudo apt install build-essential pkg-config libgtk-4-dev libssl-dev libglib2.0-bin \
+  xdotool xclip libsecret-tools at-spi2-core python3-gi gir1.2-atspi-2.0 tesseract-ocr
+cargo install --locked --path . --features linux-desktop
+nova settings
+nova overlay
+```
+
+- **Model center** runs in a native NSH GTK window. Download, resume or verify model files and select Bamboo or an OpenAI-compatible HTTP endpoint (SSE or JSON). For local inference connect a local server. The Apple silicon inference scripts and voice input are unavailable on Linux. Saving keys requires a D-Bus session and an unlocked Secret Service keyring. You can also configure an environment variable name.
+- **Floating panel** supports dragging, click to expand, Enter to submit and Esc to cancel or fold. Right-click the logo for settings or quit. Ctrl+Enter approves one step and Ctrl+Q quits. Nova requests always-on-top from the X11 window manager.
+- **X11** requires XTEST and an EWMH window manager. Run `nova --selftest` to check capture, windows and pointer. Input uses the foreground desktop. Live rechecks window ownership before input and requires a verified editable field for typing. AT-SPI reads controls and activates buttons via system Python bindings. Install Tesseract language packs for OCR. Preview with `nova live --window "Window title" --local-only "Click Save"`.
+- **Wayland accessibility** uses AT-SPI to inspect windows, activate buttons and fill ordinary text fields in apps exposing accessible controls. The panel uses the active window reported by the app. If it is unavailable, preview with `nova live --window "Window title" --local-only "Click Save"` and add `--execute` to approve each step. Live operates on named buttons. AT-SPI bounds are relative to the window and cannot be used for screen clicks.
+- **Wayland capture and input** require PipeWire and the XDG Desktop Portal backend for your desktop. Install the packages below. Run `nova --selftest` for an independent check. In `nova mcp`, call `screenshot` without `window` and with `marks=false`, then select one monitor in the system dialog. Each MCP session uses its own grant. Screenshot results report pointer and keyboard availability. ScreenCast alone enables capture, zoom and OCR.
+- **Input scope** follows the grant. Move, click and scroll in the latest image's pixels. Keyboard events go to the focused app. Prefer `ax_set_value` for complex text because key handling depends on the layout and compositor. Named window capture, global pointer queries and background key or pointer injection are unavailable on Wayland. The compositor controls stacking. Stop sharing via the desktop indicator. Nova does not persist grants or fall back to XWayland.
+
+```sh
+sudo apt install xdg-desktop-portal pipewire wl-clipboard gstreamer1.0-pipewire \
+  gstreamer1.0-plugins-base python3-gst-1.0 gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0
+```
+
+- **Headless servers** can omit the feature. The Docker image still builds without GTK.
+
+### Other platforms
 
 **Homebrew (macOS):**
 
@@ -439,11 +468,10 @@ MCP client or grant macOS permissions. Run `which nova` to find the path to use
 below: usually `/opt/homebrew/bin/nova` on Apple Silicon and
 `/usr/local/bin/nova` on Intel Macs.
 
-**npm (macOS and Windows):** Homebrew stays the recommended macOS install.
+**npm (macOS, Windows and Linux):** Homebrew stays the recommended macOS install.
 `@bigduu/nova` is a Node launcher that downloads the GitHub Release binary
 matching its package version and the host platform. It supports universal
-macOS and Windows x64 / ARM64. It does not install a
-Linux desktop binary. The MCP Registry name is `io.github.bigduu/nova`.
+macOS, Windows and Linux x64 / ARM64. The MCP Registry name is `io.github.bigduu/nova`.
 
 ```sh
 npx @bigduu/nova --version
@@ -514,6 +542,7 @@ unrelated project. The npm package is `@bigduu/nova` (see above).
 | Path | What you get |
 | --- | --- |
 | [Published v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0) (Homebrew and release archives) | Screenshots, `zoom_region`, OCR, numbered marks with `click_mark`, mouse/keyboard input, AX/UIA actions including `ax_read` / `read_ui` / `ax_activate`, `inspect_app`, managed `nova mcp`, Nova.app development preview, optional Chrome DevTools sidecar, consent-based [Chrome bridge](chrome/README.md), windows/apps, clipboard, `batch_actions` (64-step limit + structured failure), `wait`. |
+| [v0.3.6](https://github.com/bigduu/Nova/releases/tag/v0.3.6) | Ships Linux x64 and ARM64 desktop builds with the native model center, floating panel, X11, Wayland screen sharing and accessible actions. |
 | [v0.3.5](https://github.com/bigduu/Nova/releases/tag/v0.3.5) | Adds the native NSH model center, verified downloads, local inference, HTTP streaming and voice input in Nova Live. |
 | [v0.3.4](https://github.com/bigduu/Nova/releases/tag/v0.3.4) | Signs plugin release metadata so Bamboo can verify npm updates independently. |
 | [v0.3.3](https://github.com/bigduu/Nova/releases/tag/v0.3.3) | Adds streaming button plans across pages, verified Jiandu routines and a separate Agent verification step without another planning request. |
@@ -586,7 +615,7 @@ and tell me which buttons you can see."*
 }
 ```
 
-Windows and Linux headless builds serve ordinary stdio MCP. On macOS, `mcp`
+Windows and Linux builds serve ordinary stdio MCP. On macOS, `mcp`
 only connects to the independent Nova.app, launching it through LaunchServices
 when needed. Install the app separately, open it once, and grant
 **Accessibility** to Nova; **Screen Recording** is needed for capture, OCR, and
@@ -821,9 +850,7 @@ and `ax_read` still return the requested content.
 
 ## Requirements
 
-- **Linux:** the source builds a headless MCP server for protocol checks; native
-  desktop actions return an unsupported/headless error. This is not Linux
-  desktop automation.
+- **Linux** See [Linux desktop](#linux-desktop).
 - **macOS 14+** for the macOS desktop backend. The release archive is universal
   and runs on Apple Silicon and Intel Macs.
 - **Windows x86_64 or ARM64** for the Windows desktop backend. GitHub Releases

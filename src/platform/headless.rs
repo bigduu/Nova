@@ -1,18 +1,6 @@
-//! Headless stub backend — every OS that is neither macOS nor Windows.
-//!
-//! Nova's actual desktop control needs a desktop OS backend (`platform::mac`,
-//! `platform::windows`). This module exists so the crate still BUILDS and the
-//! MCP server still STARTS everywhere else — most importantly Linux
-//! containers used by registry health checks (e.g. Glama's Docker-based
-//! "does it start and answer introspection?" probe) and CI. The server comes
-//! up, answers `initialize` and `tools/list` with the full tool catalog, and
-//! every actual tool invocation returns a clear, uniform error instead of
-//! pretending a desktop exists.
-//!
-//! Mirrors the per-capability layout of the real backends: one zero-sized
-//! type per trait in `platform::mod`, wired up by the
-//! `#[cfg(not(any(target_os = "macos", target_os = "windows")))]` accessor
-//! functions there.
+//! Fallback for registry probes, containers and builds without a desktop
+//! backend. Linux desktop installations opt in with `linux-desktop`.
+//! The MCP handshake and tool inventory remain available without GTK.
 
 use super::{ElementHandle, OcrLine, WindowHandle};
 
@@ -59,9 +47,8 @@ pub struct CachedElement {
 /// registry probe reading logs) sees the same story everywhere.
 fn unsupported(what: &str) -> String {
     format!(
-        "{what} is unavailable in this build: nova controls the macOS or Windows desktop, and \
-         this binary was built for an OS with neither backend (headless/registry build). Run \
-         nova on macOS or Windows for real desktop control."
+        "{what} is unavailable in this headless/registry build. On Linux, build with \
+         --features linux-desktop and run Nova inside your graphical session."
     )
 }
 

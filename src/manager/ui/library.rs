@@ -44,7 +44,17 @@ pub(super) fn model_info(id: &str, zh: bool) -> (&'static str, &'static str, u32
         ),
     }
 }
+fn linux_model_hint(zh: bool) -> &'static str {
+    tr(
+            zh,
+            "Linux 可下载和校验模型。运行本地模型请连接本机 HTTP 服务。",
+            "Linux supports downloads and verification. For local inference, connect a local HTTP server.",
+        )
+}
 pub(super) fn usage(id: &str, zh: bool) -> &'static str {
+    if cfg!(target_os = "linux") {
+        return linux_model_hint(zh);
+    }
     match id {
         "qwen" => tr(
             zh,
@@ -292,7 +302,10 @@ impl Ui {
             rows = rows.child(self.model_row(zh, p, &cat, m));
         }
         let path = cat.root;
-        view().gap(px(12.)).child(header).child(rows).child(
+        let section = view().gap(px(12.)).child(header);
+        #[cfg(target_os = "linux")]
+        let section = section.child(label(linux_model_hint(zh), 13., p.muted));
+        section.child(rows).child(
             row()
                 .gap(px(12.))
                 .child(bold(tr(zh, "存储位置", "Storage"), 12., p.muted))
@@ -499,7 +512,7 @@ impl Ui {
                 13.,
                 p.accent,
             ));
-            if m.id != "whisper" {
+            if !cfg!(target_os = "linux") && m.id != "whisper" {
                 info=info.child(label(tr(zh,"需 Apple 芯片 Mac 和 Nova 推理环境。首次从磁盘加载可能较慢。","Requires Apple silicon and the Nova inference runtime. First load can take a while."),13.,p.muted));
             }
             for value in [&m.repo, &m.revision, &m.path] {

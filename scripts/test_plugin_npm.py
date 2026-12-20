@@ -112,6 +112,52 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Release metadata'):
                 assemble(assets)
 
+    def test_linux_architectures_are_bound_separately(self):
+        version = '0.3.6'
+        assets = {}
+        digest = lambda data: hashlib.sha256(data).hexdigest()
+        targets = {**plugin.TARGETS, **plugin.LINUX_TARGETS}
+        manifest = {'id': 'nova', 'version': version,
+                    'platforms': ['macos', 'windows', 'linux'], 'artifacts': {}}
+        for platform, suffix in targets.items():
+            name = f'nova-v{version}-{suffix}'
+            data = (fixture()['nova-v0.3.1-' + suffix] if platform in plugin.TARGETS
+                    else tar({'nova': platform.encode(), 'LICENSE': b'MIT'}))
+            assets[name] = data
+            if platform != 'linux-arm64':
+                manifest['artifacts'][platform] = {
+                    'url': f'{plugin.HOME}/releases/download/v{version}/{name}', 'sha256': digest(data)}
+        base = f'nova-plugin-v{version}'
+        bundle = base + '.tar.gz'
+        receipt = base + '.release.json'
+        raw = json.dumps(manifest).encode()
+        assets[bundle] = tar({'plugin.json': raw, 'skills/nova-grounding/SKILL.md': b'skill',
+                              'README.md': b'readme', 'LICENSE': b'MIT'})
+        checksum = digest(assets[bundle])
+        assets[bundle + '.sha256'] = f'{checksum}  {bundle}'.encode()
+        assets[bundle + '.sig'] = b'f' * 128
+        assets[f'nova-v{version}-universal-apple-darwin-development-app.zip'] = b'app'
+        def build():
+            digests = {k: 'sha256:' + digest(v) for k, v in assets.items()}
+            return plugin.assemble(version, digests, lambda url: assets[url.split('/')[-1]])
+        with patch.object(plugin, 'verify_signature'):
+            with self.assertRaisesRegex(ValueError, 'require signed'):
+                build()
+            assets[receipt] = json.dumps({
+                'id': 'nova', 'version': version, 'schema': 'bamboo-plugin-release/v1',
+                'sha256': checksum, 'manifest_sha256': digest(raw),
+                'executable_sha256': {p: digest(p.encode()) for p in targets},
+                'app_sha256': digest(b'app'),
+            }).encode()
+            assets[receipt + '.sig'] = b'a' * 128
+            files = build()
+            for platform in plugin.LINUX_TARGETS:
+                self.assertEqual(files[f'bin/{platform}/nova'], platform.encode())
+            plugin.pack(version, files)
+            assets[f"nova-v{version}-{targets['linux-arm64']}"] = assets[f"nova-v{version}-{targets['linux']}"]
+            with self.assertRaisesRegex(ValueError, 'Release metadata'):
+                build()
+
     def test_package_and_retries(self):
         with patch.object(plugin, 'verify_signature'):
             files = assemble(fixture())

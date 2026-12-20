@@ -188,12 +188,17 @@ impl Turn {
         let cancel = self.cancel.clone();
         let result = tokio::task::spawn_blocking(move || {
             ensure!(!cancel.is_cancelled(), "cancelled");
-            let name = if cfg!(windows) {
-                "chrome.exe"
-            } else {
-                "Google Chrome"
-            };
-            nova::tools::application::open_application(name).map_err(anyhow::Error::from)
+            #[cfg(target_os = "linux")]
+            return nova::search::launch_chrome();
+            #[cfg(not(target_os = "linux"))]
+            {
+                let name = if cfg!(windows) {
+                    "chrome.exe"
+                } else {
+                    "Google Chrome"
+                };
+                nova::tools::application::open_application(name).map_err(anyhow::Error::from)
+            }
         })
         .await?;
         Ok(if result.is_ok() {

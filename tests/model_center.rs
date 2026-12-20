@@ -28,7 +28,7 @@ async fn settings_is_a_native_desktop_command() {
     assert!(!help.contains("http") && !help.contains("browser"));
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(nova_desktop))]
 #[tokio::test]
 async fn desktop_commands_report_the_headless_build_without_starting_mcp() {
     for command in ["settings", "overlay"] {

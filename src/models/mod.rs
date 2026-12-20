@@ -1,7 +1,7 @@
 //! Pinned model snapshots and optional offline inference. No desktop access.
 mod download;
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(nova_desktop)]
 #[cfg_attr(
     not(all(target_os = "macos", target_arch = "aarch64")),
     allow(dead_code)
@@ -16,7 +16,7 @@ pub(crate) enum ChatUpdate {
 pub(crate) mod inference;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod session;
-#[cfg(any(windows, all(target_os = "macos", not(target_arch = "aarch64"))))]
+#[cfg(all(nova_desktop, not(all(target_os = "macos", target_arch = "aarch64"))))]
 mod session {
     use anyhow::{bail, Result};
     pub(crate) fn ready(_: &str) -> Result<()> {
@@ -29,7 +29,7 @@ mod session {
         bail!("local inference requires Apple silicon macOS")
     }
 }
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(nova_desktop)]
 pub(crate) use session::{chat, predict, ready};
 #[cfg(test)]
 mod tests;
@@ -96,11 +96,11 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    #[cfg(any(target_os = "macos", windows, test))]
+    #[cfg(any(nova_desktop, test))]
     pub(crate) fn bytes(&self) -> u64 {
         self.bytes.load(Ordering::Relaxed)
     }
-    #[cfg(any(target_os = "macos", windows, test))]
+    #[cfg(any(nova_desktop, test))]
     pub(crate) fn cancel(&self) {
         self.cancel.cancel();
     }
@@ -134,7 +134,7 @@ pub(crate) enum Failure {
     Space(u64, u64),
     #[error("another pull may already be running")]
     Locked,
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(nova_desktop)]
     #[error("model storage unavailable")]
     Storage,
     #[error("SHA-256 mismatch: {0}")]
@@ -295,7 +295,7 @@ pub(crate) fn whisper_file() -> Result<PathBuf> {
     Ok(file)
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(nova_desktop)]
 fn snapshot(id: &str) -> Result<Snapshot> {
     catalog()?
         .into_iter()
@@ -303,12 +303,12 @@ fn snapshot(id: &str) -> Result<Snapshot> {
         .context("unknown model")
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(nova_desktop)]
 pub(crate) fn bytes(id: &str) -> Result<u64> {
     Ok(snapshot(id)?.bytes())
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(nova_desktop)]
 pub(crate) fn manage(id: &str, verify_only: bool, progress: &Progress) -> Result<()> {
     progress.check()?;
     let model = snapshot(id)?;
@@ -345,7 +345,7 @@ pub(crate) struct Model {
     pub status: String,
     pub downloaded: u64,
     pub path: String,
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(nova_desktop)]
     #[serde(skip)]
     pub selectable: bool,
 }
@@ -374,14 +374,14 @@ fn rows(models: &[Snapshot], root: &Path) -> Result<Vec<Model>> {
                 status: status.into(),
                 downloaded,
                 path: dir.display().to_string(),
-                #[cfg(any(target_os = "macos", windows))]
+                #[cfg(nova_desktop)]
                 selectable: false,
             })
         })
         .collect()
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(nova_desktop)]
 pub(crate) fn inventory() -> Result<(String, Vec<Model>)> {
     let root = root(false)?;
     let mut models = rows(&catalog()?, &root)?;

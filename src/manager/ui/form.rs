@@ -151,7 +151,9 @@ impl Ui {
                 Kind::Local,
                 Kind::Acp,
             ] {
-                if kind == Kind::Acp && !current.acp_available {
+                if (kind == Kind::Acp && !current.acp_available)
+                    || (kind == Kind::OnDevice && cfg!(target_os = "linux"))
+                {
                     continue;
                 }
                 let draft = if current.kind == kind {
@@ -243,7 +245,8 @@ impl Ui {
                 )
                 .disabled(move || {
                     self.pending.get().is_some()
-                        || (kind == Kind::OnDevice && f.model.get().is_empty())
+                        || (kind == Kind::OnDevice
+                            && (cfg!(target_os = "linux") || f.model.get().is_empty()))
                 }),
             )
         });
@@ -387,7 +390,13 @@ impl Ui {
         });
         let auth = dynamic(move || {
             label(
-                if f.auth() == Auth::None {
+                if f.auth() == Auth::None && cfg!(target_os = "linux") {
+                    tr(
+                        zh,
+                        "密钥可选。保存密钥需要 secret-tool 和已解锁的系统密钥环。",
+                        "Optional. Saving keys requires secret-tool and an unlocked keyring.",
+                    )
+                } else if f.auth() == Auth::None {
                     tr(
                         zh,
                         "密钥可选。新密钥只存入系统凭据库。",

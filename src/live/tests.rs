@@ -658,7 +658,12 @@ async fn unavailable_controls_skip_text_while_local_only_never_falls_back() {
 #[test]
 fn engines_honor_explicit_choice_and_use_region_only_as_a_default() {
     use SearchEngine::*;
-    for region in ["en_CN", "zh-Hans-CN", "zh_CN@calendar=gregorian"] {
+    for region in [
+        "en_CN",
+        "zh_CN.UTF-8",
+        "zh-Hans-CN",
+        "zh_CN@calendar=gregorian",
+    ] {
         assert_eq!(region_default(region), Baidu);
     }
     for region in ["zh_Hant_HK", "zh_US", "zh", "en_US", ""] {
