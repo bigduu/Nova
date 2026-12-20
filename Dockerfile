@@ -1,7 +1,7 @@
 # Headless Linux image — for MCP registry health checks (e.g. Glama's
 # "does it start and answer introspection?" Docker probe) and CI, NOT for
-# real desktop control. Nova's desktop backends are macOS and Windows; on
-# Linux the server starts, answers `initialize`/`tools/list` with the full
+# real desktop control. This image omits the linux-desktop feature.
+# The server starts, answers `initialize`/`tools/list` with the full
 # tool catalog, and every desktop action returns a clear "headless build"
 # error — see src/platform/headless.rs.
 

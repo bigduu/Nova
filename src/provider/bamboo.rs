@@ -308,6 +308,7 @@ mod tests {
         assert!(!pinned.supports_vision());
         assert!(pinned
             .chat_request("check", json!([]), true, false)
+            .await
             .is_err());
     }
 }

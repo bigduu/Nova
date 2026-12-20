@@ -320,7 +320,7 @@ impl ModelClient {
         }
     }
 
-    fn chat_request(
+    async fn chat_request(
         &self,
         instructions: &str,
         content: Value,
@@ -371,7 +371,18 @@ impl ModelClient {
             ..
         } = &self.provider
         {
-            if let Some(key) = config::secret(api_key_env.as_deref(), base_url, *endpoint)? {
+            let key = if api_key_env.as_deref() == Some("keychain") {
+                // Unlocking the system keyring can open a dialog. Keep the
+                // runtime available for streaming and cancellation while it waits.
+                let (url, endpoint) = (base_url.clone(), *endpoint);
+                tokio::task::spawn_blocking(move || {
+                    config::secret(Some("keychain"), &url, endpoint)
+                })
+                .await??
+            } else {
+                config::secret(api_key_env.as_deref(), base_url, *endpoint)?
+            };
+            if let Some(key) = key {
                 request = request.header(AUTHORIZATION, bearer(&key)?);
             }
         }
@@ -383,7 +394,9 @@ impl ModelClient {
     /// A fixed text-only probe. Do not include user input, app details,
     /// desktop captures or the assistant response in the settings UI.
     pub(crate) async fn probe(&self, key: Option<&str>) -> Result<()> {
-        let mut request = self.chat_request("Reply only OK.", json!("ping"), false, false)?;
+        let mut request = self
+            .chat_request("Reply only OK.", json!("ping"), false, false)
+            .await?;
         if let Some(key) = key {
             ensure!(
                 matches!(
@@ -409,7 +422,9 @@ impl ModelClient {
         vision: bool,
     ) -> Result<T> {
         let started = Instant::now();
-        let request = self.chat_request(instructions, content, vision, false)?;
+        let request = self
+            .chat_request(instructions, content, vision, false)
+            .await?;
         let raw = self
             .read_reply(request, vision, stream::Sink::Complete)
             .await?;

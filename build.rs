@@ -1,7 +1,14 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+    println!("cargo:rustc-check-cfg=cfg(nova_desktop)");
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if matches!(os.as_str(), "macos" | "windows")
+        || (os == "linux" && env::var_os("CARGO_FEATURE_LINUX_DESKTOP").is_some())
+    {
+        println!("cargo:rustc-cfg=nova_desktop");
+    }
+    if os != "macos" {
         return;
     }
     // ScreenCaptureKit and the voice bridge use the OS Swift runtime.

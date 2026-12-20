@@ -2,7 +2,7 @@
 
 This is the [bamboo](https://github.com/bigduu/Bamboo-agent) plugin bundle for
 [Nova](https://github.com/bigduu/Nova) — a Computer Use MCP server that gives
-an agent AX-first control of macOS and Windows: semantic Accessibility/UIA
+an agent AX-first control of macOS, Windows and Linux: semantic Accessibility/UIA
 reads and actions, mouse/keyboard, focused screenshots, and OCR fallback.
 
 The required priority is:
@@ -240,6 +240,14 @@ Windows currently ships no Nova-side automation permission model equivalent
 to macOS TCC; the Windows binary is otherwise unsigned (no Authenticode
 cert yet), so Windows SmartScreen may warn on first run — expected, not a
 plugin-packaging defect.
+
+## Linux
+
+The signed npm plugin contains Linux x64 and ARM64 binaries. A compatible Bamboo
+host selects the matching signed executable for this architecture. The direct
+URL manifest supports one Linux artifact and targets x64 only. Use the native
+ARM64 archive for standalone ARM64 installations. See [Linux setup](https://github.com/bigduu/Nova#linux-desktop)
+for GTK, AT-SPI and PipeWire dependencies.
 
 ## Windows architecture note
 

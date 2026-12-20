@@ -1,11 +1,14 @@
 {
   "name": "@bigduu/nova",
-  "version": "0.3.5",
-  "description": "Computer Use MCP server for macOS and Windows. npx launcher that downloads the matching prebuilt GitHub Release binary.",
+  "version": "0.3.6",
+  "description": "Computer Use MCP server for macOS, Windows and Linux (X11 and Wayland). npx launcher that downloads the matching prebuilt GitHub Release binary.",
   "keywords": [
     "mcp",
     "macos",
     "windows",
+    "linux",
+    "wayland",
+    "x11",
     "computer-use",
     "automation",
     "screenshot",
@@ -22,7 +25,8 @@
     "nova": "bin/nova.js"
   },
   "scripts": {
-    "postinstall": "node install.js"
+    "postinstall": "node install.js",
+    "test": "node --test install.test.js"
   },
   "files": [
     "bin/nova.js",
@@ -32,7 +36,8 @@
   ],
   "os": [
     "darwin",
-    "win32"
+    "win32",
+    "linux"
   ],
   "cpu": [
     "x64",

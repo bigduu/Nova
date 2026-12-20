@@ -1,6 +1,6 @@
 //! Nova — Computer Use MCP Server
 //!
-//! A native macOS/Windows desktop control MCP server that gives LLMs the ability to:
+//! A native macOS, Windows and Linux desktop control MCP server that gives LLMs the ability to:
 //! - Read and activate semantic Accessibility/UIA nodes without screenshots
 //! - Capture screenshots of windows and the display
 //! - Control mouse and keyboard through native input APIs
@@ -21,7 +21,7 @@ pub mod chrome_devtools;
 pub mod display;
 pub mod error;
 pub mod platform;
-#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+#[cfg(any(test, nova_desktop))]
 pub mod search;
 pub mod server;
 pub mod tools;

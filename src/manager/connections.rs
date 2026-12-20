@@ -309,6 +309,30 @@ mod tests {
     };
     use serde_json::{json, Value};
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn linux_keeps_downloaded_models_separate_from_http_inference() {
+        for id in ["qwen", "dexter", "vlx"] {
+            let input = Input {
+                kind: Kind::OnDevice,
+                model: id.into(),
+                ..Default::default()
+            };
+            assert_eq!(save(input).await.unwrap_err(), Error::LocalUnavailable);
+        }
+        let cfg = Config::default();
+        let input = Input {
+            kind: Kind::Compatible,
+            base_url: "http://127.0.0.1:11434/v1".into(),
+            model: "qwen".into(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            input.backend(&cfg, Operation::Save),
+            Ok(Backend::OpenaiCompatible { .. })
+        ));
+    }
+
     #[test]
     fn local_selection_is_limited_to_model_types_and_never_lists_remotes() {
         let cfg = Config::default();

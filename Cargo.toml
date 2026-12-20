@@ -1,8 +1,8 @@
 [package]
 name = "nova"
-version = "0.3.5"
+version = "0.3.6"
 edition = "2021"
-description = "Computer Use MCP server — macOS desktop control for LLM agents. Screenshots, mouse, keyboard, window management, and app introspection."
+description = "Computer Use MCP server — macOS, Windows and Linux desktop control for LLM agents. Screenshots, mouse, keyboard, window management, and app introspection."
 license = "MIT"
 repository = "https://github.com/bigduu/Nova"
 keywords = ["mcp", "macos", "computer-use", "automation", "screenshot"]
@@ -28,6 +28,11 @@ harness = false
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSResponder"] }
 
 [features]
+# Keep registry probes and servers buildable without a display toolkit.
+linux-desktop = [
+    "dep:nsh-platform-linux", "dep:gtk4", "dep:gdk4-x11", "dep:x11rb",
+    "dep:nsh-core", "dep:rten", "dep:getrandom", "dep:ureq", "dep:tokenizers",
+]
 local-speech = ["dep:whisper-rs"]
 
 [dependencies]
@@ -87,10 +92,7 @@ nova-chrome-bridge = { path = "chrome/native-host" }
 # Everything below is Apple-framework-only and belongs exclusively to
 # `src/platform/mac/*` (see src/platform/mod.rs for the cross-platform
 # capability traits these implement). Gated so `cargo check`/`cargo build` on a
-# non-macOS host never even attempts to compile Apple-only FFI bindings — the
-# crate itself still refuses to build off macOS (see the `compile_error!` in
-# `src/platform/mod.rs`), but that should be a fast, clean failure, not a
-# dependency-compile failure.
+# non-macOS host never even attempts to compile Apple-only FFI bindings.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 # Use the Arm SHA-256 instructions when fingerprinting captured frames.
 sha2 = { version = "0.10.9", features = ["asm"] }
@@ -249,3 +251,14 @@ rten = { version = "0.28", default-features = false, features = ["onnx_format"] 
 getrandom = "0.3"
 ureq = { version = "3.3", default-features = false }
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "=0.8.1", default-features = false, optional = true }
+gtk4 = { version = "0.11", features = ["v4_14"], optional = true }
+gdk4-x11 = { version = "0.11", optional = true }
+x11rb = { version = "0.13", features = ["xtest", "randr", "image"], optional = true }
+nsh-core = { version = "=0.8.1", default-features = false, optional = true }
+rten = { version = "0.28", default-features = false, features = ["onnx_format"], optional = true }
+getrandom = { version = "0.3", optional = true }
+ureq = { version = "3.3", default-features = false, optional = true }
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"], optional = true }

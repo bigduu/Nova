@@ -25,6 +25,9 @@ jobs:
       - name: Validate release workflow and app packaging
         run: scripts/test-release-workflow.sh
 
+      - name: Test CLI platform archives
+        run: npm test --prefix npm
+
       - name: Test signed plugin packaging and npm publication guards
         run: python3 scripts/test_plugin_npm.py
 
@@ -281,3 +284,41 @@ jobs:
 
       - name: Application discovery and status fixture contracts (headless build)
         run: cargo test --lib app_ --verbose
+
+  linux-desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "3"
+      GDK_BACKEND: x11
+      XDG_SESSION_TYPE: x11
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Install GTK and isolated desktop fixtures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libssl-dev pkg-config \
+            libglib2.0-bin xdotool xclip xauth xvfb openbox fonts-dejavu-core dbus-x11 \
+            at-spi2-core python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0 libsecret-tools \
+            weston python3-dbus python3-pil pipewire pipewire-bin wireplumber \
+            gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 python3-gst-1.0 \
+            gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-tools gstreamer1.0-x tesseract-ocr tesseract-ocr-eng
+      - name: Lint desktop code
+        run: cargo clippy --locked --features linux-desktop --all-targets -- -D warnings
+      - name: Test Linux desktop and MCP
+        run: cargo test --locked --features linux-desktop --lib --bin nova --test model_center --test e2e_stdio --test e2e_managed_mcp --test e2e_app_status
+      - name: Check X11 capture, pointer, keyboard and clipboard
+        run: xvfb-run -a cargo test --locked --features linux-desktop --lib x11_desktop_round_trip -- --ignored
+      - name: Exercise GTK, AT-SPI and Nova Live
+        env:
+          NOVA_ISOLATED_XVFB: "1"
+        run: timeout 90 xvfb-run -a dbus-run-session -- /usr/bin/python3 scripts/test-linux-desktop.py target/debug/nova
+      - name: Exercise Wayland AT-SPI and Live under Weston
+        run: timeout 60 /usr/bin/python3 scripts/test-wayland-accessibility.py target/debug/nova
+      - name: Check Wayland grants and a private PipeWire stream
+        run: timeout 60 /usr/bin/python3 scripts/test-wayland-portal.py target/debug/nova

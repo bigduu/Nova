@@ -119,6 +119,47 @@ pub fn open_default_browser(engine: SearchEngine, query: &str) -> anyhow::Result
     Ok(())
 }
 
+#[cfg(all(target_os = "linux", feature = "linux-desktop"))]
+pub fn open_chrome(engine: SearchEngine, query: &str) -> anyhow::Result<()> {
+    use gtk4::gio::{self, prelude::*};
+    let url = result_url(engine, query)?;
+    chrome_app()?.launch_uris(&[url.as_str()], None::<&gio::AppLaunchContext>)?;
+    Ok(())
+}
+
+#[cfg(all(target_os = "linux", feature = "linux-desktop"))]
+pub fn launch_chrome() -> anyhow::Result<()> {
+    use gtk4::gio::{self, prelude::*};
+    chrome_app()?.launch(&[], None::<&gio::AppLaunchContext>)?;
+    Ok(())
+}
+
+#[cfg(all(target_os = "linux", feature = "linux-desktop"))]
+fn chrome_app() -> anyhow::Result<gtk4::gio::AppInfo> {
+    use anyhow::Context;
+    use gtk4::gio::{self, prelude::*};
+    let apps = gio::AppInfo::all();
+    let chrome = [
+        "google-chrome.desktop",
+        "com.google.Chrome.desktop",
+        "chromium.desktop",
+        "chromium-browser.desktop",
+        "org.chromium.Chromium.desktop",
+    ]
+    .iter()
+    .find_map(|id| apps.iter().find(|app| app.id().as_deref() == Some(*id)))
+    .context("Chrome or Chromium is not registered in this desktop session")?;
+    Ok(chrome.clone())
+}
+
+#[cfg(all(target_os = "linux", feature = "linux-desktop"))]
+pub fn open_default_browser(engine: SearchEngine, query: &str) -> anyhow::Result<()> {
+    use gtk4::gio;
+    let url = result_url(engine, query)?;
+    gio::AppInfo::launch_default_for_uri(url.as_str(), None::<&gio::AppLaunchContext>)?;
+    Ok(())
+}
+
 #[cfg(test)]
 #[test]
 fn query_stays_one_encoded_parameter_on_the_selected_origin() {

@@ -59,6 +59,12 @@ async fn launch() -> std::io::Result<Child> {
             cmd.env(name, value);
         }
     }
+    #[cfg(target_os = "linux")]
+    for name in LINUX_SESSION {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
     #[cfg(windows)]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW suppresses the console.
     if key.is_some() {
@@ -110,6 +116,54 @@ fn activate(pid: u32) {
 #[cfg(windows)]
 fn activate(pid: u32) {
     nova::platform::windows::window::raise_pid(pid as i32);
+}
+
+// GTK needs both the active display and the session bus (also used for
+// credentials). Keep the environment allowlist when launching from Live.
+#[cfg(target_os = "linux")]
+const LINUX_SESSION: &[&str] = &[
+    "DISPLAY",
+    "XAUTHORITY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_TYPE",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_DATA_HOME",
+    "XDG_DATA_DIRS",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "GDK_BACKEND",
+    "GDK_SCALE",
+    "GDK_DPI_SCALE",
+    "GTK_THEME",
+];
+
+#[cfg(target_os = "linux")]
+fn activate(pid: u32) {
+    use nsh_platform_linux::gtk4::{
+        gio,
+        glib::{prelude::ToVariant, VariantDict},
+    };
+    // Ask GTK to present its own window. This works without enumerating
+    // another application's windows on Wayland. X11 can run without D-Bus.
+    let result =
+        gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>).and_then(|bus| {
+            bus.call_sync(
+                Some(super::APP_ID),
+                &format!("/{}", super::APP_ID.replace('.', "/")),
+                "org.freedesktop.Application",
+                "Activate",
+                Some(&(VariantDict::new(None),).to_variant()),
+                None,
+                gio::DBusCallFlags::NO_AUTO_START,
+                1000,
+                None::<&gio::Cancellable>,
+            )
+        });
+    if result.is_err() {
+        nova::platform::ui_tree().raise_app(pid as i32);
+    }
 }
 
 #[cfg(test)]

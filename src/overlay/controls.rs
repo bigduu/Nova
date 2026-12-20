@@ -59,6 +59,23 @@ impl Controls {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn sample_wayland_window(&mut self) {
+        if self.view.running {
+            return;
+        }
+        // Replace the slot so a late result cannot overwrite a newer sample.
+        self.ui.target = Default::default();
+        let slot = self.ui.target.clone();
+        let read = self
+            .ui
+            .handle
+            .spawn_blocking(|| super::Foreground::current(None));
+        gtk4::glib::spawn_future_local(async move {
+            slot.set(read.await.ok().flatten());
+        });
+    }
+
     // The orb must sample the previous app before the input gains focus.
     pub fn capture_target(&mut self, force: bool) {
         if !self.view.running

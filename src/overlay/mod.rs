@@ -5,6 +5,8 @@ mod controls;
 #[cfg(windows)]
 mod cursor;
 mod layout;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(windows)]
@@ -88,6 +90,14 @@ struct Foreground {
 }
 impl Foreground {
     fn current(previous: Option<Self>) -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            let (pid, id) = nova::platform::linux::active_window()?;
+            if pid == std::process::id() as i32 {
+                return previous;
+            }
+            (pid > 0 && id > 0).then_some(Self { pid, id })
+        }
         #[cfg(target_os = "macos")]
         {
             let pid = objc2_app_kit::NSWorkspace::sharedWorkspace()
@@ -129,7 +139,7 @@ impl Foreground {
     }
 }
 struct Ui {
-    target: std::cell::Cell<Option<Foreground>>,
+    target: std::rc::Rc<std::cell::Cell<Option<Foreground>>>,
     handle: tokio::runtime::Handle,
     active: RefCell<Option<Active>>,
     views: RefCell<watch::Receiver<View>>,
@@ -146,6 +156,11 @@ impl Ui {
         }
     }
     fn capture_target(&self) {
+        #[cfg(target_os = "linux")]
+        if nova::platform::linux::is_wayland() {
+            // GTK samples before focus moves into the input field.
+            return;
+        }
         self.target.set(Foreground::current(self.target.get()));
     }
     fn latest(&self) -> Option<View> {
@@ -263,6 +278,13 @@ fn failure_message(target: Option<Foreground>, goal: &str, error: &anyhow::Error
     if goal.len() > 8192 {
         tr("Please shorten your request.", "请把要求写短一些。")
     } else if target.is_none() && live::direct_request(goal) {
+        #[cfg(target_os = "linux")]
+        if nova::platform::linux::is_wayland() {
+            return tr(
+                "No active accessible window. Try nova live --window with its title.",
+                "未识别到活动窗口。请用 nova live --window 指定窗口标题。",
+            );
+        }
         tr(
             "Switch to the app first, then ask again.",
             "请先切到要操作的应用，再告诉我需要做什么。",
@@ -427,6 +449,8 @@ fn local_chat_only_captures_for_explicit_localization() {
 
 pub fn run(runtime: &Runtime) -> Result<()> {
     let ui = Ui::new(runtime);
+    #[cfg(target_os = "linux")]
+    return linux::run(ui);
     #[cfg(target_os = "macos")]
     return mac::run(ui);
     #[cfg(windows)]
@@ -466,8 +490,19 @@ pub(crate) use controls::tr as translate;
 /// clears the mark. Its screen-space point never becomes an input authority.
 pub(crate) struct Cue(Option<(f64, f64)>);
 impl Cue {
+    pub fn describe(&self, message: String) -> String {
+        // Overlaying the target itself would change X11 verification captures.
+        #[cfg(target_os = "linux")]
+        if let Some((x, y)) = self.0 {
+            return format!("{message}  ({x:.0}, {y:.0})");
+        }
+        message
+    }
+
     pub fn new(point: Option<(f64, f64)>) -> Self {
         if let Some(p) = point {
+            #[cfg(target_os = "linux")]
+            let _ = p;
             #[cfg(target_os = "macos")]
             nova::platform::mac::cursor_overlay::proposal(Some(p));
             #[cfg(windows)]
@@ -477,6 +512,10 @@ impl Cue {
     }
     pub fn dispatched(mut self, scroll: Option<i32>) {
         if let Some(p) = self.0.take() {
+            #[cfg(target_os = "linux")]
+            {
+                let _ = (p, scroll);
+            }
             #[cfg(target_os = "macos")]
             {
                 nova::platform::mac::cursor_overlay::proposal(None);

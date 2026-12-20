@@ -70,8 +70,14 @@ async fn text_only_backend_blocks_image_parts_and_model_override() {
         .await
         .unwrap();
     assert!(!m.supports_vision());
-    assert!(m.chat_request("plan", json!([]), true, false).is_err());
-    assert!(m.chat_request("plan", json!([]), false, false).is_err());
+    assert!(m
+        .chat_request("plan", json!([]), true, false)
+        .await
+        .is_err());
+    assert!(m
+        .chat_request("plan", json!([]), false, false)
+        .await
+        .is_err());
     assert!(ModelClient::from_backend(Backend::Local {}, 9562, None)
         .await
         .is_err());

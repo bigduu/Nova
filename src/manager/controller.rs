@@ -139,10 +139,22 @@ impl Error {
                 "连接失败，请检查地址、响应方式、模型 ID 和密钥。",
                 "Connection failed. Check the URL, response format, model ID and key.",
             ),
+            #[cfg(target_os = "linux")]
+            Self::LocalUnavailable => (
+                "Linux 请通过 HTTP 连接本机模型服务。",
+                "Connect to a local model server over HTTP on Linux.",
+            ),
+            #[cfg(not(target_os = "linux"))]
             Self::LocalUnavailable => (
                 "模型不可用，请检查外置磁盘和本地推理环境。",
                 "Model unavailable. Check the storage drive and local runtime.",
             ),
+            #[cfg(target_os = "linux")]
+            Self::Credential => (
+                "请检查密钥，确认已安装 secret-tool 并解锁系统密钥环。",
+                "Check the key, install secret-tool and unlock the keyring.",
+            ),
+            #[cfg(not(target_os = "linux"))]
             Self::Credential => (
                 "密钥不可用，请重新填写并检查系统凭据权限。",
                 "Enter a valid key and check credential store access.",

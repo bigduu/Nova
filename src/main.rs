@@ -3,25 +3,25 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod acp;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(nova_desktop)]
 mod agent;
 mod config;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(nova_desktop)]
 mod live;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(nova_desktop)]
 mod manager;
 mod models;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(nova_desktop)]
 mod overlay;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(nova_desktop)]
 mod provider;
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(nova_desktop)]
 static MINILM_KEY: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
 
 /// Nova — Computer Use MCP Server
 ///
-/// A macOS + Windows desktop control MCP server that gives LLMs the ability to
+/// A macOS, Windows and Linux desktop control MCP server that gives LLMs the ability to
 /// capture screenshots, control mouse/keyboard, manage windows, and introspect apps.
 #[derive(Parser, Debug)]
 #[command(name = "nova", version, about, args_conflicts_with_subcommands = true)]
@@ -50,7 +50,7 @@ struct Cli {
     addr: String,
 
     /// Self-test: do a direct capture (no MCP server) and print timing, then exit.
-    /// macOS only — see `run_selftest`'s Windows arm.
+    /// Check the X11 desktop or request a Wayland monitor and input grant.
     #[arg(long)]
     selftest: bool,
 
@@ -173,7 +173,7 @@ enum Commands {
     },
 
     /// Plan a task using native desktop and connected Bamboo MCP tools.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(nova_desktop)]
     Agent(agent::Options),
 
     /// Start the floating Nova Live panel without an MCP host.
@@ -182,7 +182,7 @@ enum Commands {
     Acp { goal: String },
 
     /// Plan a web search or operate one window (preview by default).
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(nova_desktop)]
     Live(live::Options),
 
     /// Inspect or explicitly install the independent Nova.app (macOS only).
@@ -239,7 +239,7 @@ enum ChromeHostCommand {
 fn main() -> Result<()> {
     // Consume the session secret before initializing logging, Tokio or any
     // desktop framework. Browser and capture children must not inherit it.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(nova_desktop)]
     if let Some(key) = std::env::var_os("BAMBOO_MINILM_KEY") {
         std::env::remove_var("BAMBOO_MINILM_KEY");
         MINILM_KEY.get_or_init(|| key);
@@ -324,12 +324,12 @@ fn main() -> Result<()> {
         .build()
         .context("create Nova async runtime")?;
 
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(nova_desktop))]
     if matches!(cli.command, Some(Commands::Settings | Commands::Overlay)) {
-        anyhow::bail!("Nova desktop windows are unavailable: {HEADLESS_DIAG}");
+        anyhow::bail!("Nova desktop windows are unavailable: {PLATFORM_DIAG}");
     }
 
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(nova_desktop)]
     if matches!(cli.command, Some(Commands::Settings)) {
         // NSH owns the foreground event loop on the process main thread.
         // Only model I/O and connection probes run on the async runtime.
@@ -387,7 +387,7 @@ fn main() -> Result<()> {
     // `platform::windows::init_dpi_awareness`'s doc for why).
     platform_startup_bootstrap();
 
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(nova_desktop)]
     if matches!(cli.command, Some(Commands::Overlay)) {
         let result = overlay::run(&runtime);
         runtime.shutdown_timeout(std::time::Duration::from_secs(1));
@@ -398,14 +398,14 @@ fn main() -> Result<()> {
     // (macOS only — see `maybe_run_capture_daemon`'s doc).
     maybe_run_capture_daemon(&cli);
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(nova_desktop)]
     if let Some(Commands::Agent(options)) = cli.command {
         let result = run_desktop_service(&runtime, agent::run(options));
         runtime.shutdown_background();
         return result;
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(nova_desktop)]
     if let Some(Commands::Live(options)) = cli.command {
         let result = overlay::terminal(&runtime, options);
         // A takeover may cancel a pending terminal read. Never wait on stdin at exit.
@@ -1124,10 +1124,10 @@ fn log_platform_permissions() {
 // daemon/permission machinery to run.
 
 /// What every desktop-diagnostic CLI flag prints on a headless build.
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-const HEADLESS_DIAG: &str = "this is a headless nova build (no macOS/Windows desktop backend): \
-     the MCP server starts and lists its tools, but desktop diagnostics and desktop control are \
-     unavailable on this OS.";
+#[cfg(not(nova_desktop))]
+const PLATFORM_DIAG: &str = "this is a headless nova build. For Linux desktop support build with --features linux-desktop (GTK 4.14+).";
+#[cfg(all(target_os = "linux", feature = "linux-desktop"))]
+const PLATFORM_DIAG: &str = "Linux desktop build: GTK windows use X11 or Wayland. Wayland uses ScreenCast for capture and RemoteDesktop for input.";
 
 /// Nothing to bootstrap: no window-server connection (macOS) and no DPI
 /// awareness to declare (Windows).
@@ -1140,55 +1140,81 @@ fn platform_startup_bootstrap() {}
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn maybe_run_capture_daemon(cli: &Cli) {
     if cli.capture_daemon || cli.capture_worker {
-        eprintln!("--capture-daemon/--capture-worker are macOS-only plumbing; {HEADLESS_DIAG}");
+        eprintln!("--capture-daemon/--capture-worker are macOS-only plumbing; {PLATFORM_DIAG}");
     }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 async fn run_selftest_direct() -> ! {
-    eprintln!("--selftest-direct: {HEADLESS_DIAG}");
+    eprintln!("--selftest-direct: {PLATFORM_DIAG}");
     std::process::exit(0);
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(all(target_os = "linux", feature = "linux-desktop"))]
 async fn run_selftest() -> Result<()> {
-    eprintln!("--selftest: {HEADLESS_DIAG}");
+    let capture = nova::platform::screen_capture()
+        .capture_display()
+        .map_err(anyhow::Error::msg)?;
+    if nova::platform::linux::is_wayland() {
+        println!(
+            "Wayland monitor {:?}, captured {:?} pixels, portal access = {}",
+            capture.view.region,
+            capture.image.dimensions(),
+            nova::platform::linux::local_grant()
+        );
+        return Ok(());
+    }
+    let windows = nova::platform::window_manager()
+        .list_windows()
+        .map_err(anyhow::Error::msg)?;
+    let (x, y) = nova::platform::input().cursor_position()?;
+    println!(
+        "X11 display {:?}, {} windows, cursor ({x},{y})",
+        capture.view.region,
+        windows.len()
+    );
+    Ok(())
+}
+
+#[cfg(not(nova_desktop))]
+async fn run_selftest() -> Result<()> {
+    eprintln!("--selftest: {PLATFORM_DIAG}");
     Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn run_hit_dump(_app: &str) -> Result<()> {
-    eprintln!("--hit-dump: {HEADLESS_DIAG}");
+    eprintln!("--hit-dump: {PLATFORM_DIAG}");
     Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn run_ax_warm(_app: &str) -> Result<()> {
-    eprintln!("--ax-warm: {HEADLESS_DIAG}");
+    eprintln!("--ax-warm: {PLATFORM_DIAG}");
     Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn run_uia_probe(_app: &str, _query: Option<&str>) -> Result<()> {
-    eprintln!("--uia-probe: {HEADLESS_DIAG}");
+    eprintln!("--uia-probe: {PLATFORM_DIAG}");
     Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn run_ocr_langs() -> Result<()> {
-    eprintln!("--ocr-langs: {HEADLESS_DIAG}");
+    eprintln!("--ocr-langs: {PLATFORM_DIAG}");
     Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn run_ocr_probe(_app: &str) -> Result<()> {
-    eprintln!("--ocr-probe: {HEADLESS_DIAG}");
+    eprintln!("--ocr-probe: {PLATFORM_DIAG}");
     Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn run_capture_probe(_app: &str) -> Result<()> {
-    eprintln!("--capture-probe: {HEADLESS_DIAG}");
+    eprintln!("--capture-probe: {PLATFORM_DIAG}");
     Ok(())
 }
 
@@ -1196,7 +1222,7 @@ fn run_capture_probe(_app: &str) -> Result<()> {
 /// registry probe reading the startup log sees why tools will error.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn log_platform_permissions() {
-    tracing::info!("{}", HEADLESS_DIAG);
+    tracing::info!("{}", PLATFORM_DIAG);
 }
 
 #[cfg(test)]

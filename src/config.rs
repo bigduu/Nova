@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+#[cfg_attr(not(nova_desktop), allow(dead_code))]
 pub(crate) struct Config {
     #[serde(default)]
     pub backend: Backend,
@@ -64,10 +64,10 @@ impl Default for Backend {
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+#[cfg_attr(not(nova_desktop), allow(dead_code))]
 pub(crate) struct Desktop {
     #[serde(default)]
-    #[cfg_attr(windows, allow(dead_code))] // launch setting for Nova.app only
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // launch setting for Nova.app only
     pub floating_ball: bool,
     #[serde(default)]
     pub language: Option<Language>,
@@ -81,7 +81,7 @@ pub(crate) enum Language {
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+#[cfg_attr(not(nova_desktop), allow(dead_code))]
 pub(crate) struct Semantic {
     #[serde(default)]
     pub mode: Mode,
@@ -107,7 +107,7 @@ impl Config {
 struct Settings {
     source: Option<(PathBuf, bool)>,
     config: Option<Config>,
-    #[cfg_attr(not(any(target_os = "macos", windows, test)), allow(dead_code))]
+    #[cfg_attr(not(any(nova_desktop, test)), allow(dead_code))]
     token: Option<String>,
 }
 
@@ -183,7 +183,7 @@ fn read_config(path: &std::path::Path, explicit: bool) -> Result<Option<Config>>
 // validates the original destination again in case the file changed on disk.
 pub(crate) const SETTINGS_PIPE: &str = "NOVA_SETTINGS_KEY_PIPE";
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(nova_desktop)]
 pub(crate) fn settings_key() -> Option<Vec<u8>> {
     let Backend::OpenaiCompatible {
         base_url,
@@ -219,7 +219,7 @@ fn receive_key(config: Option<&Config>, input: impl std::io::Read) -> Option<Str
 
 /// Called once at executable startup, before logging or any worker threads.
 pub(crate) fn initialize() {
-    let from_live = cfg!(any(target_os = "macos", windows))
+    let from_live = cfg!(nova_desktop)
         && std::env::var_os(SETTINGS_PIPE).is_some()
         && std::env::args_os()
             .skip(1)
@@ -282,7 +282,7 @@ impl Settings {
         Ok(cfg)
     }
 
-    #[cfg(any(target_os = "macos", windows, test))]
+    #[cfg(any(nova_desktop, test))]
     fn env_secret(&self, name: &str, url: &str, endpoint: bool) -> Result<String> {
         ensure!(
             matches!(self.config.as_ref().map(|c| &c.backend),
@@ -306,7 +306,7 @@ fn credential_id(url: &str, endpoint: bool) -> String {
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(nova_desktop)]
 pub(crate) fn secret(env: Option<&str>, base_url: &str, endpoint: bool) -> Result<Option<String>> {
     let Some(name) = env else { return Ok(None) };
     let token = if name == "keychain" {
@@ -323,7 +323,7 @@ pub(crate) fn secret(env: Option<&str>, base_url: &str, endpoint: bool) -> Resul
 
 /// Update only the selected backend. A saved command can be restored but the
 /// settings window never receives its path or arguments.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(nova_desktop)]
 pub(crate) fn save(backend: &Backend, key: Option<&str>) -> Result<()> {
     static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _lock = WRITE.lock().map_err(|_| anyhow::anyhow!("save"))?;
@@ -333,7 +333,7 @@ pub(crate) fn save(backend: &Backend, key: Option<&str>) -> Result<()> {
     write_config(path, *explicit, &cfg, backend, key)
 }
 
-#[cfg(any(target_os = "macos", windows, test))]
+#[cfg(any(nova_desktop, test))]
 fn write_config(
     path: &std::path::Path,
     explicit: bool,
@@ -430,9 +430,104 @@ fn write_config(
     Ok(())
 }
 
-#[cfg(all(test, not(any(target_os = "macos", windows))))]
+#[cfg(all(test, not(nova_desktop)))]
 fn store_secret(_: &str, _: &str) -> Result<()> {
     anyhow::bail!("credential store unavailable on a headless build")
+}
+
+#[cfg(all(nova_desktop, target_os = "linux"))]
+fn store_secret(url: &str, key: &str) -> Result<()> {
+    linux_secret::request(url, Some(key)).map(|_| ())
+}
+
+#[cfg(all(nova_desktop, target_os = "linux"))]
+fn os_secret(url: &str) -> Result<String> {
+    linux_secret::request(url, None)
+        .context("Nova Live requires secret-tool and an unlocked Secret Service keyring")
+}
+
+#[cfg(all(nova_desktop, target_os = "linux"))]
+mod linux_secret {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+
+    pub(super) fn request(scope: &str, key: Option<&str>) -> Result<String> {
+        // A locked keyring can wait for a prompt indefinitely. Do not search
+        // the caller's PATH for a binary that receives a provider credential.
+        let mut cmd = Command::new("/usr/bin/timeout");
+        cmd.args(["--kill-after=1s", "15s", "/usr/bin/secret-tool"]);
+        run(cmd, scope, key)
+    }
+
+    fn run(mut cmd: Command, scope: &str, key: Option<&str>) -> Result<String> {
+        if key.is_some() {
+            cmd.args(["store", "--label=Nova Live"])
+                .stdin(Stdio::piped());
+        } else {
+            cmd.arg("lookup").stdin(Stdio::null());
+        }
+        // Secret Service attributes and process arguments are visible outside
+        // the keyring. Keep both the URL and token out of them.
+        let account = format!("{:x}", Sha256::digest(scope.as_bytes()));
+        let mut child = cmd
+            .args(["application", "com.bigduu.nova", "account", &account])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let sent = match key {
+            Some(key) => child
+                .stdin
+                .take()
+                .expect("piped stdin")
+                .write_all(key.as_bytes()),
+            None => Ok(()),
+        };
+        let output = child.wait_with_output()?;
+        sent?;
+        ensure!(output.status.success(), "credential");
+        let mut value =
+            String::from_utf8(output.stdout).map_err(|_| anyhow::anyhow!("credential"))?;
+        if value.ends_with('\n') {
+            value.pop();
+        }
+        Ok(value)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn keyring_scope_and_token_are_private_and_failures_are_propagated() {
+            let scope = "https://example.net/v1";
+            let fixture = || {
+                let mut cmd = Command::new("/bin/sh");
+                // Echo stdin and argv to distinguish them without a real keyring.
+                cmd.args(["-c", r#"cat; printf '\n%s\n' "$*""#, "fixture"]);
+                cmd
+            };
+            let written = run(fixture(), scope, Some("test-only")).unwrap();
+            let (input, args) = written.split_once('\n').unwrap();
+            assert_eq!(input, "test-only");
+            assert!(
+                args.starts_with("store ") && !args.contains("test-only") && !args.contains(scope)
+            );
+            let lookup = run(fixture(), scope, None).unwrap();
+            assert_eq!(
+                args.split_whitespace().last(),
+                lookup.split_whitespace().last()
+            );
+            assert_ne!(
+                lookup,
+                run(fixture(), &format!("POST {scope}"), None).unwrap()
+            );
+            assert!(run(Command::new("/bin/false"), scope, Some("test-only")).is_err());
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -31,7 +31,7 @@
 //!   Retina display). Only [`ScreenCapture`] implementations deal with this,
 //!   when deciding how many pixels to actually capture.
 //!
-//! # macOS + Windows (P1 MVP)
+//! # Desktop adapters
 //!
 //! The `mac` submodule holds the full macOS implementation (ScreenCaptureKit,
 //! CoreGraphics, Accessibility). `windows` is its P1-MVP sibling — SendInput,
@@ -41,22 +41,27 @@
 //! [`UiTree`] on Windows is now a real implementation (P2: Microsoft UI
 //! Automation — see `platform::windows::elements`), and [`OcrEngine`] is too
 //! (P3: `Windows.Media.Ocr` — see `platform::windows::ocr`). Every capability
-//! on Windows is now a real implementation. Any OS beyond these two
-//! is a deliberate, immediate compile error rather than a confusing pile of
-//! missing-symbol errors from platform-only crates (see also the dependency
-//! gating in `Cargo.toml`, `[target.'cfg(target_os = "...")'.dependencies]`).
+//! on Windows is now a real implementation. Linux desktop builds use
+//! X11 and GIO. Builds without a desktop adapter retain the protocol-only
+//! fallback for registry checks and containers.
 #[cfg(target_os = "macos")]
 pub mod mac;
 
 #[cfg(target_os = "windows")]
 pub mod windows;
 
+#[cfg(all(target_os = "linux", feature = "linux-desktop"))]
+pub mod linux;
+
+#[cfg(all(target_os = "linux", feature = "linux-desktop"))]
+pub use linux::{clipboard, input, ocr, screen_capture, ui_tree, window_manager};
+
 // Every other OS gets the headless stub backend: the crate builds, the MCP
 // server starts and answers introspection (`initialize`/`tools/list`), and
 // every actual desktop action returns a uniform "this build is headless"
 // error. Exists for registry health checks (e.g. Glama's Docker probe) and
 // Linux CI — see `platform::headless`'s module doc.
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 pub mod headless;
 
 // ── Shared neutral types ─────────────────────────────────────────────
@@ -788,57 +793,57 @@ pub fn ui_tree() -> &'static dyn UiTree {
 // uniform "headless build" error (marks degrade to empty, per UiTree's
 // graceful-degradation contract).
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 static HEADLESS_OCR: headless::HeadlessOcrEngine = headless::HeadlessOcrEngine;
 
 /// The OCR engine — headless stub (no backend on this OS).
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 pub fn ocr() -> &'static dyn OcrEngine {
     &HEADLESS_OCR
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 static HEADLESS_SCREEN_CAPTURE: headless::HeadlessScreenCapture = headless::HeadlessScreenCapture;
 
 /// Screen/window pixel capture — headless stub (no backend on this OS).
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 pub fn screen_capture() -> &'static dyn ScreenCapture {
     &HEADLESS_SCREEN_CAPTURE
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 static HEADLESS_WINDOW_MANAGER: headless::HeadlessWindowManager = headless::HeadlessWindowManager;
 
 /// Window/application enumeration — headless stub (no backend on this OS).
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 pub fn window_manager() -> &'static dyn WindowManager {
     &HEADLESS_WINDOW_MANAGER
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 static HEADLESS_CLIPBOARD: headless::HeadlessClipboard = headless::HeadlessClipboard;
 
 /// The system clipboard — headless stub (no backend on this OS).
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 pub fn clipboard() -> &'static dyn Clipboard {
     &HEADLESS_CLIPBOARD
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 static HEADLESS_INPUT: headless::HeadlessInputInjector = headless::HeadlessInputInjector;
 
 /// The input injector — headless stub (no backend on this OS).
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 pub fn input() -> &'static dyn InputInjector {
     &HEADLESS_INPUT
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 static HEADLESS_UI_TREE: headless::HeadlessUiTree = headless::HeadlessUiTree;
 
 /// Set-of-Mark element discovery — headless stub (no tree, marks come back
 /// empty).
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(nova_desktop))]
 pub fn ui_tree() -> &'static dyn UiTree {
     &HEADLESS_UI_TREE
 }
