@@ -1019,6 +1019,38 @@ cargo clippy --all-targets
 后续任务附加 Windows x86_64/ARM64 原生压缩包和 Bamboo 插件包。CLI `.tar.gz` 的文件名和校验值
 输出保持不变，供 Homebrew 和 Bamboo 插件清单使用。
 
+### 独立 CLI 的 npm 发布
+
+每次发布稳定版时，Release 都会在 `master` 上触发
+[Publish Nova CLI to npm](https://github.com/bigduu/Nova/actions/workflows/publish-cli-npm.yml)。
+只读任务核对版本标签、提交和各平台安装包，从对应标签的 `npm/` 目录打包，打包时禁用生命周期脚本。
+发布任务在 `npm-cli` 环境中通过 GitHub OIDC 发布已校验的压缩包并附带来源证明。
+已有版本会核对内容并跳过发布。新版本发布后会回读压缩包并核对 `latest`。
+Bodhi 使用的 `@bigduu/nova-plugin` 继续由 `publish-plugin-npm.yml` 和 `npm-plugin` 环境独立发布。
+
+**首次配置**。将 GitHub 的 `npm-cli` 环境限制为仅允许 `master` 分支。在
+[npm 包设置](https://www.npmjs.com/package/@bigduu/nova/access)中添加
+[GitHub Actions Trusted Publisher](https://docs.npmjs.com/trusted-publishers/)，
+仓库填 `bigduu/Nova`，工作流文件名填 `publish-cli-npm.yml`，环境填 `npm-cli`，
+授权直接执行 `npm publish`。保留账号二次验证，GitHub 无需配置 npm 令牌。
+npm 要求包已经存在。首次建包时，维护者可以针对上一个正式版本（如 `0.3.5`）运行 `verify`，
+下载产物中的 `cli.tgz` 并核对日志里的 SHA-256，再执行
+`npm publish ./cli.tgz --access public --ignore-scripts --tag bootstrap` 完成本人验证。
+绑定后须在两天内通过工作流成功发布更新的正式版本。
+
+**验证或重试**。在 `master` 上指定稳定版版本号、标签对应的完整提交和 `operation=verify`。
+正式发布时将操作改为 `publish`。重试会复用 GitHub Release，保持 Bodhi 插件不变。
+
+```sh
+version=0.3.6
+gh workflow run publish-cli-npm.yml --repo bigduu/Nova --ref master \
+  -f version="$version" -f release_commit="$(git rev-parse "v$version^{commit}")" -f operation=verify
+```
+
+以上命令只提交验证任务。等待 `publish` 任务成功后，用
+`npm view @bigduu/nova dist-tags.latest` 检查默认版本。
+重试发布已有版本时，如果 `latest` 缺失或落后，任务会报错。请先检查 npm 是否已同步。
+
 打 tag 之前先运行无副作用的发布检查：
 
 ```sh

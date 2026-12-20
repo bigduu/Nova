@@ -83,7 +83,7 @@ def visit(job_name):
 for name in jobs:
     visit(name)
 
-required_pinned_jobs = {"build", "build-linux", "build-windows", "plugin-manifest", "npm"}
+required_pinned_jobs = {"build", "build-linux", "build-windows", "plugin-manifest"}
 for job_name in required_pinned_jobs:
     if "release-meta" not in needs(job_name):
         raise SystemExit(f"{job_name} does not depend on the immutable release-meta job")

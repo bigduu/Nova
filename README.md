@@ -1331,12 +1331,46 @@ manifest.
 After signed stable plugin assets are uploaded, Release dispatches
 `publish-plugin-npm.yml` on `master` for `@bigduu/nova-plugin`. Configure the
 npm trusted publisher for `bigduu/Nova`, that workflow file and the
-`npm-plugin` environment, restricted to `master`. The CLI token is separate.
+`npm-plugin` environment, restricted to `master`. The standalone CLI uses its own publisher.
 To check or retry a release without rebuilding, run **Publish Nova plugin to npm**
 on `master` with its version (omit `v`) and `verify` or `publish`. Existing
 versions must match the signed contents. Only newer stable versions can advance
 `latest`. The one-time `activate` operation uses release `0.3.1` to publish
 `0.3.1-oidc.0` under `oidc-check`, preserving the signed plugin and `latest`.
+
+### Standalone CLI on npm
+
+For every stable release, Release dispatches [Publish Nova CLI to npm](https://github.com/bigduu/Nova/actions/workflows/publish-cli-npm.yml)
+on `master`. The read-only job checks the release tag, commit and platform assets,
+then packs the tagged `npm/` files without running lifecycle scripts. The
+`npm-cli` job uses GitHub OIDC to publish only that verified tarball with
+provenance. Existing versions are compared with the release and never overwritten.
+The workflow checks the downloaded bytes and `latest` after publishing.
+
+**One-time setup.** Restrict the GitHub environment `npm-cli` to the `master`
+branch. In [npm package settings](https://www.npmjs.com/package/@bigduu/nova/access),
+add a [GitHub Actions trusted publisher](https://docs.npmjs.com/trusted-publishers/)
+for `bigduu/Nova`, workflow filename `publish-cli-npm.yml`, environment `npm-cli`.
+Allow direct `npm publish`. Keep account 2FA enabled. No npm token is needed in
+GitHub. The package must already exist. For a new package, a maintainer can
+first run `verify` for a previous stable release (e.g. `0.3.5`), download the verified
+`cli.tgz` artifact, check its logged SHA-256, then publish it interactively
+with `npm publish ./cli.tgz --access public --ignore-scripts --tag bootstrap`.
+Register the publisher and publish the newer stable version within two days.
+
+**Verify or retry.** Run the CLI workflow on `master` with the stable version,
+its full tag commit and `operation=verify`. To publish, change the operation to
+`publish`. This reuses the GitHub Release and leaves the Bodhi plugin untouched.
+
+```sh
+version=0.3.6
+gh workflow run publish-cli-npm.yml --repo bigduu/Nova --ref master \
+  -f version="$version" -f release_commit="$(git rev-parse "v$version^{commit}")" -f operation=verify
+```
+
+The command queues verification only. After a successful `publish` run, check
+`npm view @bigduu/nova dist-tags.latest`. A retry for an existing version fails
+if `latest` is missing or behind. Check registry propagation before retrying.
 
 Run the hermetic release checks before tagging:
 
