@@ -270,7 +270,8 @@ fn live_defaults_to_preview_and_cannot_share_a_transport() {
     use crate::{Cli, Commands};
     use clap::Parser;
     let args = ["nova", "live", "--window", "Demo", "next"];
-    let Some(Commands::Live(opts)) = Cli::try_parse_from(args).unwrap().command else {
+    let Some(Commands::Live { task: Some(opts) }) = Cli::try_parse_from(args).unwrap().command
+    else {
         panic!()
     };
     assert!(!opts.execute);
@@ -520,7 +521,7 @@ async fn plans_cannot_cross_scopes_or_smuggle_a_second_action() {
 async fn literal_search_is_model_free_and_stays_separate_from_local_windows() {
     use crate::{Cli, Commands};
     use clap::Parser;
-    let Some(Commands::Live(opts)) =
+    let Some(Commands::Live { task: Some(opts) }) =
         Cli::try_parse_from(["nova", "live", "--search", "--port", "1", "C++ & Rust 語言"])
             .unwrap()
             .command
@@ -718,7 +719,7 @@ async fn search_engine_is_an_allowlisted_choice_and_missing_context_stops_before
         .contains("哪座城市"));
     opts.goal = "Read my calendar".into();
     assert!(search_query(&opts).await.is_err());
-    let Some(Commands::Live(opts)) =
+    let Some(Commands::Live { task: Some(opts) }) =
         Cli::try_parse_from(["nova", "live", "--engine", "Bing", "--search", "百度"])
             .unwrap()
             .command
@@ -879,7 +880,10 @@ fn on_device_options(flags: &[&str]) -> Result<Options> {
             .chain(["task"]),
     )
     .unwrap();
-    let Some(crate::Commands::Live(mut opts)) = cli.command else {
+    let Some(crate::Commands::Live {
+        task: Some(mut opts),
+    }) = cli.command
+    else {
         unreachable!()
     };
     opts.configure_backend(Backend::OnDevice {

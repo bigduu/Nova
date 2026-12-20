@@ -32,6 +32,23 @@ macOS/Windows desktop control or model reasoning. The reproduction notes explain
 the `--npx` adapter and isolated browser.
 
 
+## Quick start
+
+After [installing Nova 0.3.7](#install), run `nova live` to open the floating
+orb. Click it, type a task and press Enter. Run `nova settings` to open the
+model center and choose a model or configure a connection.
+
+Passing a task to `nova live` previews it in the terminal. The first command
+below shows the proposed action without launching Chrome. To proceed, run
+`nova live --execute "Open Chrome"` and confirm in the terminal. In the window
+example, replace `Demo` and `Save` with a visible window title and button label.
+
+```sh
+nova live "Open Chrome"
+nova live --search --engine bing "Rust programming language"
+nova live --window "Demo" --local-only "Click Save"
+```
+
 ## Model center
 
 Choose **Models & Connections** from the Nova menu on Mac or run `nova settings`.
@@ -73,13 +90,14 @@ or `nova models infer dexter --image screenshot.png "Find Search"`.
 
 ## Floating desktop assistant (development preview)
 
-Run `nova overlay` or choose **Show / Hide Nova Live** from the Nova.app menu on macOS.
+Run `nova live` to open the floating orb. The original `nova overlay` command
+still works. On macOS you can also choose **Show / Hide Nova Live** from the Nova.app menu.
 Drag the orb or logo to move the translucent panel above ordinary windows. Click it
 to expand or collapse. Type in the single-line field and press Enter. Replies appear
 above the field and scroll if needed. Esc stops a turn or collapses an idle panel.
 Close it with ⌘W or Alt+F4.
 
-With the default backend, press Enter once for `Open Chrome` or
+In the panel with the default backend, press Enter once for `Open Chrome` or
 `Open Chrome and search Bing for Hangzhou weather`. Clear launch and public search
 commands run locally without another approval. A search sends the terms to the
 selected engine in your regular Chrome profile and may appear in browser history.
@@ -180,7 +198,7 @@ authorized tool or accessible desktop content. Use the matching Bamboo source
 build for direct loopback MCP execution. An older host may list a tool and
 return HTTP 404 on execution.
 
-## Nova Live on macOS and Windows (v0.3.3 preview)
+## Nova Live in the terminal
 
 With `--window`, Live selects a route automatically. Omit `--execute` for preview.
 
@@ -207,8 +225,9 @@ confirmation.
 Use `--local-only` to keep the task and images on this device. For connected
 enterprise tools such as calendars use `nova agent`.
 
-With no `--window`, Nova sends only the
-task text. The model can propose one public web search, ask for a missing
+Without `--window`, Nova recognizes explicit Chrome launch requests such as
+`nova live "打开 Chrome"` locally. When planning a search with a model, Nova sends
+only the task text. The model can propose one public web search, ask for a missing
 detail or stop. Check the engine and keywords before approving. Use
 `--search` for literal keywords without contacting Bamboo.
 
@@ -420,10 +439,10 @@ confirmation, input and status verification. Set `BAMBOO_PORT` for a custom port
 | --- | --- |
 | macOS 14+ (standalone app) | [Nova.app development preview](#novaapp-development-preview) for Apple Silicon and Intel |
 | macOS 14+ (Homebrew) | `brew install bigduu/tap/nova` |
-| macOS 14+ (manual) | `nova-v<version>-universal-apple-darwin.tar.gz` from [Releases](https://github.com/bigduu/Nova/releases/latest) |
-| Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
-| Windows ARM64 | `nova-v<version>-aarch64-pc-windows-msvc.zip` |
-| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.6/nova-v0.3.6-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.6/nova-v0.3.6-aarch64-unknown-linux-gnu.tar.gz) · [Setup](#linux-desktop) |
+| macOS 14+ (manual) | [`nova-v0.3.7-universal-apple-darwin.tar.gz`](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-universal-apple-darwin.tar.gz) |
+| Windows x86_64 | [`nova-v0.3.7-x86_64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-x86_64-pc-windows-msvc.zip) |
+| Windows ARM64 | [`nova-v0.3.7-aarch64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-aarch64-pc-windows-msvc.zip) |
+| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-aarch64-unknown-linux-gnu.tar.gz) · [Setup](#linux-desktop) |
 
 ### Linux desktop
 
@@ -437,7 +456,7 @@ sudo apt install build-essential pkg-config libgtk-4-dev libssl-dev libglib2.0-b
   xdotool xclip libsecret-tools at-spi2-core python3-gi gir1.2-atspi-2.0 tesseract-ocr
 cargo install --locked --path . --features linux-desktop
 nova settings
-nova overlay
+nova live
 ```
 
 - **Model center** runs in a native NSH GTK window. Download, resume or verify model files and select Bamboo or an OpenAI-compatible HTTP endpoint (SSE or JSON). For local inference connect a local server. The Apple silicon inference scripts and voice input are unavailable on Linux. Saving keys requires a D-Bus session and an unlocked Secret Service keyring. You can also configure an environment variable name.
@@ -475,8 +494,9 @@ matching its package version and the host platform. It supports universal
 macOS, Windows and Linux x64 / ARM64. The MCP Registry name is `io.github.bigduu/nova`.
 
 ```sh
-npx @bigduu/nova --version
-npm i -g @bigduu/nova
+npm install --global @bigduu/nova@latest
+nova --version
+nova live
 ```
 
 An MCP client that cannot answer an install prompt should call `npx` with `-y`:
@@ -543,6 +563,7 @@ unrelated project. The npm package is `@bigduu/nova` (see above).
 | Path | What you get |
 | --- | --- |
 | [Published v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0) (Homebrew and release archives) | Screenshots, `zoom_region`, OCR, numbered marks with `click_mark`, mouse/keyboard input, AX/UIA actions including `ax_read` / `read_ui` / `ax_activate`, `inspect_app`, managed `nova mcp`, Nova.app development preview, optional Chrome DevTools sidecar, consent-based [Chrome bridge](chrome/README.md), windows/apps, clipboard, `batch_actions` (64-step limit + structured failure), `wait`. |
+| [v0.3.7](https://github.com/bigduu/Nova/releases/tag/v0.3.7) | Run `nova live` to open the floating orb or pass a task for a terminal preview. `nova overlay` remains available. |
 | [v0.3.6](https://github.com/bigduu/Nova/releases/tag/v0.3.6) | Ships Linux x64 and ARM64 desktop builds with the native model center, floating panel, X11, Wayland screen sharing and accessible actions. |
 | [v0.3.5](https://github.com/bigduu/Nova/releases/tag/v0.3.5) | Adds the native NSH model center, verified downloads, local inference, HTTP streaming and voice input in Nova Live. |
 | [v0.3.4](https://github.com/bigduu/Nova/releases/tag/v0.3.4) | Signs plugin release metadata so Bamboo can verify npm updates independently. |
@@ -962,7 +983,7 @@ Use the app archive and connector from the same release.
 
 ```sh
 nova app status
-nova app install --archive /absolute/path/to/nova-v0.3.3-universal-apple-darwin-development-app.zip \
+nova app install --archive /absolute/path/to/nova-v0.3.7-universal-apple-darwin-development-app.zip \
   --sha256 <64-hex-digits-from-a-trusted-release-or-catalogue>
 ```
 
@@ -1363,7 +1384,7 @@ its full tag commit and `operation=verify`. To publish, change the operation to
 `publish`. This reuses the GitHub Release and leaves the Bodhi plugin untouched.
 
 ```sh
-version=0.3.6
+version=0.3.7
 gh workflow run publish-cli-npm.yml --repo bigduu/Nova --ref master \
   -f version="$version" -f release_commit="$(git rev-parse "v$version^{commit}")" -f operation=verify
 ```
