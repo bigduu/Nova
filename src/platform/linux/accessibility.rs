@@ -31,7 +31,10 @@ struct Row {
 }
 
 fn unavailable() -> UiReadError {
-    UiReadError::new(Kind::NoSemanticTree, "No accessible AT-SPI tree. Check python3-gi, gir1.2-atspi-2.0 and the desktop accessibility bus.")
+    UiReadError::new(
+        Kind::NoSemanticTree,
+        "No accessible AT-SPI tree. Check python3-gi, gir1.2-atspi-2.0 and the desktop accessibility bus.",
+    )
 }
 fn expired() -> UiReadError {
     UiReadError::new(Kind::TimedOut, "AT-SPI deadline expired")
@@ -156,6 +159,19 @@ fn run(
     Ok((call(request, options.deadline)?, window))
 }
 
+// GTK 4.14 can report a content origin paired with the full widget size.
+// Clip the displayed bounds only. Button activation revalidates the original
+// AT-SPI rectangle, never the clipped coordinates.
+fn visible_rect(rect: [i32; 4], size: [i32; 2]) -> Option<[f64; 4]> {
+    let [x, y, width, height] = rect.map(f64::from);
+    let [window_width, window_height] = size.map(f64::from);
+    let right = (x + width).min(window_width);
+    let bottom = (y + height).min(window_height);
+    let left = x.max(0.);
+    let top = y.max(0.);
+    (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
+}
+
 pub(super) fn read_snapshot(
     target: &UiTarget,
     options: UiSnapshotOptions,
@@ -193,17 +209,10 @@ pub(super) fn read_snapshot(
     });
     let mut nodes = Vec::new();
     for row in tree.rows {
-        let [x, y, width, height] = row.rect.map(f64::from);
-        if width <= 0.
-            || height <= 0.
-            || x < 0.
-            || y < 0.
-            || x + width > f64::from(tree.size[0])
-            || y + height > f64::from(tree.size[1])
-        {
+        let Some([x, y, width, height]) = visible_rect(row.rect, tree.size) else {
             reason.get_or_insert(UiPartialReason::ProviderPartial);
             continue;
-        }
+        };
         let actionable = row.enabled && row.role == "Button";
         nodes.push(CollectedUiNode {
             handle: actionable.then(|| {
@@ -368,5 +377,23 @@ impl crate::platform::ElementHandle for Button {
     }
     fn clone_box(&self) -> Box<dyn crate::platform::ElementHandle> {
         Box::new(self.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_rect;
+
+    #[test]
+    fn clips_gtk_content_offsets_and_rejects_offscreen_nodes() {
+        let size = [520, 250];
+        assert_eq!(
+            visible_rect([17, 5, 520, 34], size),
+            Some([17., 5., 503., 34.])
+        );
+        assert_eq!(visible_rect([-3, -2, 10, 10], size), Some([0., 0., 7., 8.]));
+        assert_eq!(visible_rect([i32::MIN, 0, 520, 34], size), None);
+        assert_eq!(visible_rect([520, 5, 20, 34], size), None);
+        assert_eq!(visible_rect([0, 0, 0, 34], size), None);
     }
 }
