@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-**让 MCP Agent 操作 macOS、Windows 或 Linux 桌面。** Nova 提供截图、OCR、键鼠输入、剪贴板、窗口管理和无障碍控件操作。Linux 桌面版从源码构建，支持 X11 和 Wayland。
+**让 MCP Agent 操作 macOS、Windows 或 Linux 桌面。** Nova 提供截图、OCR、键鼠输入、剪贴板、窗口管理和无障碍控件操作。Linux 桌面版支持 X11 和 Wayland。
 
 [下载](https://github.com/bigduu/Nova/releases/latest) · [Bodhi](https://github.com/bigduu/Zenith) 组件之一 · [Bodhi 桌面版](https://github.com/bigduu/Bodhi-AI/releases/latest) · [MIT 开源](LICENSE)
 
@@ -332,9 +332,11 @@ python3 scripts/package-live-local.py --model-only minilm-zh-en-v1.zip
 | macOS 14+（手动） | 从 [Releases](https://github.com/bigduu/Nova/releases/latest) 下载 `nova-v<version>-universal-apple-darwin.tar.gz` |
 | Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
 | Windows ARM64 | `nova-v<version>-aarch64-pc-windows-msvc.zip` |
-| Linux | [从源码构建 GTK 桌面版](#linux-桌面版) |
+| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.6/nova-v0.3.6-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.6/nova-v0.3.6-aarch64-unknown-linux-gnu.tar.gz) · [配置说明](#linux-桌面版) |
 
 ### Linux 桌面版
+
+预编译包适用于 Ubuntu 24.04 或兼容系统。解压后运行 `./nova --selftest`。需要 GTK 4.14+、OpenSSL 3 及下文的运行时依赖。
 
 需要 Rust 1.97+、GTK 4.14+ 和桌面会话。在 Debian 13 或 Ubuntu 24.04 的 Nova 源码目录执行以下命令。
 
@@ -375,9 +377,9 @@ nova --version
 权限。用 `which nova` 查看下面配置要填的路径：Apple Silicon 通常是
 `/opt/homebrew/bin/nova`，Intel Mac 通常是 `/usr/local/bin/nova`。
 
-**npm（macOS 和 Windows）：** macOS 上仍然推荐 Homebrew。`@bigduu/nova` 是一个
+**npm（macOS、Windows 和 Linux）：** macOS 上仍然推荐 Homebrew。`@bigduu/nova` 是一个
 Node 启动器，会从 GitHub Releases 下载与包版本和当前平台一致的二进制。支持 macOS universal
-及 Windows x64 / ARM64。
+以及 Windows、Linux x64 / ARM64。
 MCP Registry 名称是 `io.github.bigduu/nova`。
 
 ```sh
@@ -428,6 +430,7 @@ macOS 上产物是 `target/release/nova`，Windows 上是 `target/release/nova.e
 | 途径 | 能用到什么 |
 | --- | --- |
 | [已发布的 v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0)（Homebrew 和 release 压缩包） | 截图、`zoom_region`、OCR、编号标记与 `click_mark`、鼠标键盘输入、含 `ax_read` / `read_ui` / `ax_activate` 的 AX/UIA 操作、`inspect_app`、托管的 `nova mcp`、Nova.app 开发预览版、可选 Chrome DevTools 旁路服务、需逐页配对的 [Chrome 桥](chrome/README.md)、窗口/应用、剪贴板、`batch_actions`（64 步上限 + 结构化失败）、`wait`。 |
+| [v0.3.6](https://github.com/bigduu/Nova/releases/tag/v0.3.6) | 发布 Linux x64 和 ARM64 桌面版，支持原生模型中心、悬浮球、X11、Wayland 屏幕共享与无障碍操作。 |
 | [v0.3.5](https://github.com/bigduu/Nova/releases/tag/v0.3.5) | 新增 NSH 原生模型中心、模型下载校验、本地推理、HTTP 流式连接和 Nova Live 语音输入。 |
 | [v0.3.4](https://github.com/bigduu/Nova/releases/tag/v0.3.4) | 对插件发布信息签名，Bamboo 可独立验证 npm 更新。 |
 | [v0.3.3](https://github.com/bigduu/Nova/releases/tag/v0.3.3) | 支持跨页按钮流式规划、复用经核验的 Jiandu 流程，Agent 激活控件后可少用一次模型请求来复查。 |

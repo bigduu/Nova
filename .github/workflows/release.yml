@@ -200,6 +200,52 @@ jobs:
             ${{ steps.app_pkg.outputs.asset }}
             ${{ steps.app_pkg.outputs.asset }}.sha256
 
+  build-linux:
+    needs: release-meta
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-meta.outputs.commit }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install GTK desktop libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libssl-dev libxkbcommon-dev pkg-config
+      - name: Build and package the native desktop executable
+        env:
+          VERSION: ${{ needs.release-meta.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          test "$(rustc -vV | awk '/^host:/ {print $2}')" = "$TARGET"
+          cargo build --locked --release --bin nova --features linux-desktop --target "$TARGET"
+          install -m755 "target/$TARGET/release/nova" nova
+          strip nova
+          ./nova --version | grep -Fx "nova $VERSION"
+          ./nova settings --help >/dev/null
+          ./nova live --help >/dev/null
+          archive="nova-v${VERSION}-${TARGET}.tar.gz"
+          tar -czf "$archive" nova LICENSE
+          sha256sum "$archive" > "$archive.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.target }}
+          path: nova-v*-${{ matrix.target }}.tar.gz*
+          if-no-files-found: error
+
   # ── Build real Windows exes (LINKED, not the CI cross-check) ──────────
   # `ci.yml`'s `windows-cross-check` job only `cargo check`/`clippy`'s the
   # aarch64 target from an Ubuntu runner — it never links. This job builds
@@ -354,8 +400,8 @@ jobs:
     outputs:
       signed: ${{ steps.sign.outputs.signed }}
     runs-on: ubuntu-latest
-    needs: [build, build-windows, release-meta, release-windows]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.release-meta.result == 'success' && needs.release-windows.result == 'success' }}
+    needs: [build, build-windows, build-linux, release-meta, release-windows]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.release-meta.result == 'success' && needs.release-windows.result == 'success' && needs.build-linux.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -365,6 +411,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: windows-*
+          merge-multiple: true
+          path: dist
+
+      - name: Download both native Linux builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
           merge-multiple: true
           path: dist
 
@@ -381,16 +434,21 @@ jobs:
           fi
           WIN_SHA="$(awk '{print $1}' "$WIN_SHA_FILE")"
 
+          for arch in x86_64 aarch64; do
+            (cd dist && sha256sum -c "nova-v${VERSION}-${arch}-unknown-linux-gnu.tar.gz.sha256")
+          done
+          LINUX_SHA=$(awk '{print $1}' "dist/nova-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz.sha256")
           mkdir -p "dist/nova-plugin/skills"
           cp -R packaging/plugin/skills/. dist/nova-plugin/skills/
           cp packaging/plugin/README.md dist/nova-plugin/README.md
-          bash packaging/plugin/generate-manifest.sh "$VERSION" "$MACOS_SHA" "$WIN_SHA" dist/nova-plugin/plugin.json
+          bash packaging/plugin/generate-manifest.sh "$VERSION" "$MACOS_SHA" "$WIN_SHA" "$LINUX_SHA" dist/nova-plugin/plugin.json
 
           # Structural sanity check before publishing (belt-and-suspenders;
           # generate-manifest.sh already shape-checks its own inputs).
           jq -e --arg v "$VERSION" \
             '.version == $v
              and (.artifacts.macos.sha256 | test("^[0-9a-f]{64}$"))
+             and (.artifacts.linux.sha256 | test("^[0-9a-f]{64}$"))
              and (.artifacts.windows.sha256 | test("^[0-9a-f]{64}$"))' \
             dist/nova-plugin/plugin.json > /dev/null
 
@@ -454,12 +512,15 @@ jobs:
           set -euo pipefail
           RECEIPT="dist/nova-plugin-v${VERSION}.release.json"
           WIN_SHA=$(unzip -p "dist/nova-v${VERSION}-x86_64-pc-windows-msvc.zip" nova.exe | sha256sum | awk '{print $1}')
+          LINUX_SHA=$(tar -xOzf "dist/nova-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" nova | sha256sum | awk '{print $1}')
+          ARM_SHA=$(tar -xOzf "dist/nova-v${VERSION}-aarch64-unknown-linux-gnu.tar.gz" nova | sha256sum | awk '{print $1}')
           jq -cn --arg version "$VERSION" --arg win "$WIN_SHA" \
+            --arg linux "$LINUX_SHA" --arg arm "$ARM_SHA" \
             --arg mac "${{ needs.build.outputs.executable_sha256 }}" --arg app "${{ needs.build.outputs.app_sha256 }}" \
             --arg bundle "$(sha256sum "$BUNDLE" | awk '{print $1}')" \
             --arg manifest "$(sha256sum dist/nova-plugin/plugin.json | awk '{print $1}')" \
             '{schema:"bamboo-plugin-release/v1",id:"nova",version:$version,sha256:$bundle,
-              manifest_sha256:$manifest,executable_sha256:{macos:$mac,windows:$win},app_sha256:$app}' > "$RECEIPT"
+              manifest_sha256:$manifest,executable_sha256:{macos:$mac,windows:$win,linux:$linux,"linux-arm64":$arm},app_sha256:$app}' > "$RECEIPT"
           jq -e '[.sha256,.manifest_sha256,.executable_sha256[],.app_sha256] | all(test("^[0-9a-f]{64}$"))' "$RECEIPT"
           openssl pkeyutl -sign -inkey signing_key.pem -rawin -in "$RECEIPT" | xxd -p -c 256 > "$RECEIPT.sig"
           echo "signed=true" >> "$GITHUB_OUTPUT"
@@ -503,6 +564,7 @@ jobs:
             dist/nova-plugin-v${{ steps.manifest.outputs.version }}.tar.gz
             dist/nova-plugin-v${{ steps.manifest.outputs.version }}.tar.gz.sha256
             dist/nova-plugin-v${{ steps.manifest.outputs.version }}.json
+            dist/nova-v${{ steps.manifest.outputs.version }}-*-unknown-linux-gnu.tar.gz*
 
       # Attached in its own step (rather than folded into the files list
       # above) because the .sig only exists when signing actually ran — see
@@ -612,7 +674,7 @@ jobs:
   # ── Publish the npm wrapper (downloads the release binary on install) ─
   npm:
     runs-on: ubuntu-latest
-    needs: [build, gate, release-meta]
+    needs: [build, gate, release-meta, plugin-manifest]
     if: needs.gate.outputs.npm == 'true'
     steps:
       - uses: actions/checkout@v4

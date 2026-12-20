@@ -1,13 +1,17 @@
 ---
 name: nova-grounding
-description: AX-first reading and grounded activation workflow for Nova desktop automation on macOS and Windows. Use for multi-step desktop tasks, cross-page button presses, Nova Live, Nova Agent, reading UI, clicking controls, OCR fallback, screenshots, and coordinate input without guessing.
+description: AX-first reading and grounded activation workflow for Nova desktop automation on macOS, Windows and Linux. Use for multi-step desktop tasks, cross-page button presses, Nova Live, Nova Agent, reading UI, clicking controls, OCR fallback, screenshots, and coordinate input without guessing.
 ---
 
 # Nova AX-first desktop grounding
 
-Nova controls macOS and Windows. Treat `ax_read` as the first-class
+Nova controls macOS, Windows and Linux. Treat `ax_read` as the first-class
 `ax:read` capability. It reads Accessibility/UIA by default and does not take
 a screenshot. `read_ui` is a compatibility alias.
+
+## Linux desktop
+
+On Linux, use AT-SPI for named controls. On Wayland, AT-SPI bounds are window-local. Never use them as pointer coordinates. To capture a monitor, omit window on screenshot and ocr, set marks=false on screenshot and wait for the user to select a monitor. Respect the reported keyboard and pointer grants. Send foreground input only, using the most recent image. Keys go to the focused app. Stop on denial or revocation.
 
 ## Multi-step desktop requests
 

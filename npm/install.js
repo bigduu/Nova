@@ -2,7 +2,7 @@
 // its GitHub Release and vendor it next to the launcher.
 //
 // The package version matches the release tag (`nova-v${VERSION}-…`). macOS
-// gets the universal archive; Windows gets the zip for the current CPU.
+// gets the universal archive. Windows and Linux use CPU-specific archives.
 // There is nothing to compile.
 //
 // Idempotent and best-effort: if it fails here (for example `npm ci
@@ -26,8 +26,17 @@ const BASE = `https://github.com/${REPO}/releases/download/v${VERSION}`;
 const VENDOR_DIR = path.join(__dirname, "bin");
 
 // Which published v${VERSION} archive this machine should run.
-// Returns null for Linux and for architectures with no release asset.
+// Returns null for platforms and architectures with no release asset.
 function releaseFor(platform, arch) {
+  if (platform === "linux" && (arch === "arm64" || arch === "x64")) {
+    const target = arch === "arm64" ? "aarch64" : "x86_64";
+    return {
+      asset: `nova-v${VERSION}-${target}-unknown-linux-gnu.tar.gz`,
+      binaryName: "nova",
+      format: "tar.gz",
+      elfMachine: arch === "arm64" ? 183 : 62, // EM_AARCH64 or EM_X86_64
+    };
+  }
   if (platform === "darwin" && (arch === "arm64" || arch === "x64")) {
     return {
       asset: `nova-v${VERSION}-universal-apple-darwin.tar.gz`,
@@ -54,10 +63,7 @@ function releaseFor(platform, arch) {
 
 function unsupportedMessage(platform, arch) {
   if (platform === "linux") {
-    return (
-      "this npm package installs the macOS or Windows desktop binary only. " +
-      "Linux desktop control is not supported."
-    );
+    return `Linux ${arch} is not a published Nova build. Use glibc Linux on x64 or ARM64.`;
   }
   if (platform === "win32") {
     return `Windows ${arch} is not a published Nova build. Use x64 or ARM64.`;
@@ -65,7 +71,7 @@ function unsupportedMessage(platform, arch) {
   if (platform === "darwin") {
     return `macOS ${arch} is not a published Nova build. Use Apple Silicon or Intel.`;
   }
-  return "Nova's npm package supports macOS and Windows only.";
+  return "Nova's npm package supports macOS, Windows and Linux.";
 }
 
 function binaryPath(binaryName) {
@@ -105,8 +111,12 @@ function extractFromTarGz(gzBuf, binaryName) {
     const name = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
     const size = parseInt(header.subarray(124, 136).toString("utf8").replace(/\0.*$/, "").trim() || "0", 8);
     const dataStart = off + 512;
-    const base = path.basename(name);
-    if (base === binaryName) return tar.subarray(dataStart, dataStart + size);
+    if (!Number.isSafeInteger(size) || size < 0 || dataStart + size > tar.length) {
+      throw new Error("invalid release tarball entry size");
+    }
+    if (name === binaryName && (header[156] === 0 || header[156] === 0x30)) {
+      return tar.subarray(dataStart, dataStart + size);
+    }
     off = dataStart + Math.ceil(size / 512) * 512;
   }
   throw new Error(`\`${binaryName}\` not found inside the release tarball`);
@@ -176,11 +186,18 @@ function extractFromZip(zipBuf, binaryName) {
   throw new Error(`\`${binaryName}\` not found inside the release archive`);
 }
 
-function extractBinary(archive, format, binaryName) {
+function extractBinary(archive, format, binaryName, elfMachine) {
   const bin = format === "tar.gz" ? extractFromTarGz(archive, binaryName) : extractFromZip(archive, binaryName);
   if (!bin || bin.length < 4) throw new Error(`extracted ${binaryName} is empty`);
   if (binaryName.endsWith(".exe")) {
     if (bin[0] !== 0x4d || bin[1] !== 0x5a) throw new Error("extracted nova.exe is not a PE executable");
+  } else if (elfMachine !== undefined) {
+    // GNU/Linux builds use little-endian ELF64. Accept both ET_EXEC and PIE.
+    if (bin.length < 64 || bin.readUInt32BE(0) !== 0x7f454c46 ||
+        bin[4] !== 2 || bin[5] !== 1 || ![2, 3].includes(bin.readUInt16LE(16)) ||
+        bin.readUInt16LE(18) !== elfMachine) {
+      throw new Error("extracted nova is not a matching 64-bit Linux executable");
+    }
   } else {
     const magic = bin.readUInt32BE(0);
     const machos = new Set([0xcafebabe, 0xbebafeca, 0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe]);
@@ -204,10 +221,10 @@ async function main() {
     ]);
     const want = shaLine.toString("utf8").trim().split(/\s+/)[0].toLowerCase();
     const got = crypto.createHash("sha256").update(archive).digest("hex");
-    if (want && want !== got) {
+    if (want !== got) {
       throw new Error(`checksum mismatch for ${release.asset}\n  expected ${want}\n  got      ${got}`);
     }
-    const bin = extractBinary(archive, release.format, release.binaryName);
+    const bin = extractBinary(archive, release.format, release.binaryName, release.elfMachine);
     const dest = binaryPath(release.binaryName);
     fs.mkdirSync(VENDOR_DIR, { recursive: true });
     fs.writeFileSync(dest, bin, { mode: 0o755 });
@@ -218,7 +235,8 @@ async function main() {
         execFileSync("xattr", ["-dr", "com.apple.quarantine", dest]);
       } catch {}
     }
-    console.log(`[nova] installed ${dest} (v${VERSION})`);
+    // First-launch installation must keep stdout clean for stdio MCP.
+    console.error(`[nova] installed ${dest} (v${VERSION})`);
   } catch (err) {
     console.warn(`[nova] could not pre-download the binary (${err.message}); it will be fetched on first run.`);
   }

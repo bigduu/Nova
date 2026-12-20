@@ -1,6 +1,6 @@
 [package]
 name = "nova"
-version = "0.3.5"
+version = "0.3.6"
 edition = "2021"
 description = "Computer Use MCP server — macOS, Windows and Linux desktop control for LLM agents. Screenshots, mouse, keyboard, window management, and app introspection."
 license = "MIT"

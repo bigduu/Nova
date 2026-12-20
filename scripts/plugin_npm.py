@@ -19,6 +19,8 @@ NAME = '@bigduu/nova-plugin'
 HOME = 'https://github.com/bigduu/Nova'
 REGISTRY = f'https://registry.npmjs.org/{NAME}'
 TARGETS = {'macos': 'universal-apple-darwin.tar.gz', 'windows': 'x86_64-pc-windows-msvc.zip'}
+LINUX_TARGETS = {'linux': 'x86_64-unknown-linux-gnu.tar.gz',
+                 'linux-arm64': 'aarch64-unknown-linux-gnu.tar.gz'}
 MAX_BINARY = 128 * 1024 * 1024
 
 
@@ -120,10 +122,14 @@ def assemble(version, assets, fetch=download):
     files = tar_files(bundle, required, 1024 * 1024)
     files.update({'bundle.tar.gz': bundle, 'bundle.tar.gz.sig': signature})
     manifest = json.loads(files['plugin.json'])
+    # v1 manifests have one archive per OS. The signed npm receipt also
+    # authenticates a native Linux ARM64 binary under its own digest key.
+    linux = tuple(map(int, version.split('.'))) >= (0, 3, 6)
+    targets = {**TARGETS, 'linux': LINUX_TARGETS['linux']} if linux else TARGETS
     if (manifest['id'] != 'nova' or manifest['version'] != version or
-            sorted(manifest['platforms']) != sorted(TARGETS) or set(manifest['artifacts']) != set(TARGETS)):
+            sorted(manifest['platforms']) != sorted(targets) or set(manifest['artifacts']) != set(targets)):
         raise ValueError('Unexpected signed plugin identity or platforms')
-    for platform, suffix in TARGETS.items():
+    for platform, suffix in targets.items():
         artifact = manifest['artifacts'][platform]
         filename = f'nova-v{version}-{suffix}'
         if artifact['url'] != base + filename:
@@ -134,6 +140,11 @@ def assemble(version, assets, fetch=download):
         name = 'nova.exe' if platform == 'windows' else 'nova'
         files[f'bin/{platform}/{name}'] = binary(data, platform, name)
     receipt = f'nova-plugin-v{version}.release.json'
+    if linux:
+        if receipt not in assets or receipt + '.sig' not in assets:
+            raise ValueError('Linux packages require signed release metadata')
+        arm = asset(f"nova-v{version}-{LINUX_TARGETS['linux-arm64']}")
+        files['bin/linux-arm64/nova'] = binary(arm, 'linux-arm64', 'nova')
     if receipt in assets or receipt + '.sig' in assets:
         payload, sig = asset(receipt), asset(receipt + '.sig')
         verify_signature(payload, sig, key.read_text().strip().splitlines()[-1])
@@ -191,6 +202,8 @@ def pack(version, files):
             target.chmod(0o755 if path.startswith('bin/') else 0o644)
         subprocess.run(['npm', 'pack', '--ignore-scripts', '--offline', '--silent'], cwd=root, check=True)
         data = (root / f'bigduu-nova-plugin-{version}.tgz').read_bytes()
+    if len(data) > MAX_BINARY:
+        raise ValueError('Package exceeds the supported npm download size')
     check_package(data, version, files)
     return data
 

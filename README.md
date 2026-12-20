@@ -4,7 +4,7 @@
 
 **Control macOS, Windows and Linux desktops through MCP.** Nova provides
 screenshots, OCR, input, clipboard access, window management and accessibility
-actions. Build the Linux desktop edition from source for X11 and Wayland.
+actions. The Linux desktop edition supports X11 and Wayland.
 
 [Releases](https://github.com/bigduu/Nova/releases/latest) · Part of [Bodhi](https://github.com/bigduu/Zenith) · [Bodhi desktop app](https://github.com/bigduu/Bodhi-AI/releases/latest) · [MIT](LICENSE)
 
@@ -420,9 +420,11 @@ confirmation, input and status verification. Set `BAMBOO_PORT` for a custom port
 | macOS 14+ (manual) | `nova-v<version>-universal-apple-darwin.tar.gz` from [Releases](https://github.com/bigduu/Nova/releases/latest) |
 | Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
 | Windows ARM64 | `nova-v<version>-aarch64-pc-windows-msvc.zip` |
-| Linux | [Build the GTK desktop edition from source](#linux-desktop) |
+| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.6/nova-v0.3.6-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.6/nova-v0.3.6-aarch64-unknown-linux-gnu.tar.gz) · [Setup](#linux-desktop) |
 
 ### Linux desktop
+
+The prebuilt archives target Ubuntu 24.04 or compatible systems. Install GTK 4.14+, OpenSSL 3 and the runtime dependencies below. Extract the archive and run `./nova --selftest`.
 
 Use Rust 1.97+, GTK 4.14+ and an active desktop session. On Debian 13 or
 Ubuntu 24.04 run these commands from the Nova source directory.
@@ -464,11 +466,10 @@ MCP client or grant macOS permissions. Run `which nova` to find the path to use
 below: usually `/opt/homebrew/bin/nova` on Apple Silicon and
 `/usr/local/bin/nova` on Intel Macs.
 
-**npm (macOS and Windows):** Homebrew stays the recommended macOS install.
+**npm (macOS, Windows and Linux):** Homebrew stays the recommended macOS install.
 `@bigduu/nova` is a Node launcher that downloads the GitHub Release binary
 matching its package version and the host platform. It supports universal
-macOS and Windows x64 / ARM64. It does not install a
-Linux desktop binary. The MCP Registry name is `io.github.bigduu/nova`.
+macOS, Windows and Linux x64 / ARM64. The MCP Registry name is `io.github.bigduu/nova`.
 
 ```sh
 npx @bigduu/nova --version
@@ -539,6 +540,7 @@ unrelated project. The npm package is `@bigduu/nova` (see above).
 | Path | What you get |
 | --- | --- |
 | [Published v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0) (Homebrew and release archives) | Screenshots, `zoom_region`, OCR, numbered marks with `click_mark`, mouse/keyboard input, AX/UIA actions including `ax_read` / `read_ui` / `ax_activate`, `inspect_app`, managed `nova mcp`, Nova.app development preview, optional Chrome DevTools sidecar, consent-based [Chrome bridge](chrome/README.md), windows/apps, clipboard, `batch_actions` (64-step limit + structured failure), `wait`. |
+| [v0.3.6](https://github.com/bigduu/Nova/releases/tag/v0.3.6) | Ships Linux x64 and ARM64 desktop builds with the native model center, floating panel, X11, Wayland screen sharing and accessible actions. |
 | [v0.3.5](https://github.com/bigduu/Nova/releases/tag/v0.3.5) | Adds the native NSH model center, verified downloads, local inference, HTTP streaming and voice input in Nova Live. |
 | [v0.3.4](https://github.com/bigduu/Nova/releases/tag/v0.3.4) | Signs plugin release metadata so Bamboo can verify npm updates independently. |
 | [v0.3.3](https://github.com/bigduu/Nova/releases/tag/v0.3.3) | Adds streaming button plans across pages, verified Jiandu routines and a separate Agent verification step without another planning request. |
