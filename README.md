@@ -418,6 +418,7 @@ confirmation, input and status verification. Set `BAMBOO_PORT` for a custom port
 
 | Platform | Install source |
 | --- | --- |
+| macOS 14+ (standalone app) | [Nova.app development preview](#novaapp-development-preview) for Apple Silicon and Intel |
 | macOS 14+ (Homebrew) | `brew install bigduu/tap/nova` |
 | macOS 14+ (manual) | `nova-v<version>-universal-apple-darwin.tar.gz` from [Releases](https://github.com/bigduu/Nova/releases/latest) |
 | Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
@@ -923,41 +924,37 @@ cargo run -- --http --addr 127.0.0.1:8080
 
 ## Nova.app development preview
 
-Releases cut from a revision containing the app packaging workflow also attach:
-
-`nova-v<version>-universal-apple-darwin-development-app.zip`
-
-This archive contains a universal `Nova.app` that runs Nova's per-user app
-service without a Dock icon. It gives Screen Recording and Accessibility a Nova
-application identity instead of making the MCP host (for example, Bodhi) the
-permission subject. Install and start it with:
-
-```sh
-shasum -a 256 -c nova-v*-universal-apple-darwin-development-app.zip.sha256
-unzip nova-v*-universal-apple-darwin-development-app.zip
-ditto Nova.app /Applications/Nova.app
-open -gj -b com.zenith.nova
-```
-
-Install the app independently of Bodhi and the plugin's downloaded CLI. Keep it
-at `/Applications/Nova.app` (or `~/Applications/Nova.app`), outside Bodhi.app and
-the plugin directory. The plugin still downloads the CLI archive and uses it
-only as the connector on macOS; installing/updating the plugin does not install
-or update Nova.app. Use a CLI and app built from the same current version.
-
-Configure a stdio MCP client with `nova mcp`, as shown in
-[Use it from an MCP client](#use-it-from-an-mcp-client) below. If no app archive
-has been published for the current code, build both macOS architectures,
-combine them into a universal binary, then assemble the app with
-[`package-development-app.sh`](packaging/macos/package-development-app.sh),
-which requires a universal binary and the matching Cargo version as arguments.
+Nova.app runs from the macOS menu bar and includes the matching MCP executable.
+You can use it without installing Bamboo, Bodhi, Homebrew or a separate CLI.
 
 > [!WARNING]
-> The app archive is **DEVELOPMENT ONLY**. It is ad-hoc signed, not Developer ID
-> signed, not notarized, and not stapled. Gatekeeper can block it, and replacing
-> it with a differently signed build can require granting TCC permissions again.
-> The existing universal CLI `.tar.gz` remains the supported artifact consumed
-> by Homebrew and Bamboo; the app `.zip` does not replace it.
+> The DMG and ZIP contain the same **DEVELOPMENT ONLY** app. It is ad-hoc
+> signed, without Developer ID signing, notarization or stapling. Gatekeeper
+> may block it. Updates can require granting permissions again.
+
+1. In [Releases](https://github.com/bigduu/Nova/releases/latest), download
+   `nova-v<version>-universal-apple-darwin-development-app.dmg` and its
+   `.sha256` file. For releases with only a development app ZIP, use that
+   archive and its checksum instead.
+2. Verify the download with `shasum -a 256 -c <filename>.sha256`. Open the
+   disk image or extract the ZIP. Drag Nova.app to Applications. If you
+   already use `~/Applications/Nova.app`, keep a single copy in that location.
+   Quit the running app before replacing it and eject the disk image.
+3. Open the installed Nova.app. Look for **Nova** in the menu bar. Use
+   **Models & Connections** to configure a model or **Show / Hide Nova Live**
+   to bring up the floating panel. Grant Accessibility and Screen Recording
+   to Nova as needed.
+4. To connect an MCP client, set its command to
+   `/Applications/Nova.app/Contents/MacOS/nova` with arguments `["mcp"]`.
+   Use the absolute installation path if you chose your own Applications folder.
+
+The ZIP remains the input for `nova app install`. Homebrew and the Bamboo
+plugin still use the universal CLI `.tar.gz`. Updating that CLI does not
+update the app. Keep any separate connector on the same version as Nova.app.
+
+To package a local universal binary, run
+`packaging/macos/package-development-app.sh ./nova <version> app-dist` followed
+by `packaging/macos/package-development-dmg.sh app-dist <version>`.
 
 #### Initial app setup and explicit local signing
 
