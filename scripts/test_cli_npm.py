@@ -1,4 +1,4 @@
-"""Offline release and OIDC boundaries for the standalone npm launcher."""
+"""Offline release and OIDC boundaries for the unified Nova package."""
 
 import base64
 import hashlib
@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import yaml
 import cli_npm as cli
+from test_signed_release import build, fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / '.github/workflows'
@@ -19,8 +20,38 @@ WORKFLOWS = ROOT / '.github/workflows'
 
 class CliTests(unittest.TestCase):
     def setUp(self):
-        self.files = {f'package/{f}': (ROOT / 'npm' / f).read_bytes() for f in cli.FILES}
-        self.version = json.loads(self.files['package/package.json'])['version']
+        self.source = {f'package/{f}': (ROOT / 'npm' / f).read_bytes() for f in cli.FILES}
+        self.version = json.loads(self.source['package/package.json'])['version']
+        with patch('signed_release.verify_signature'):
+            self.signed = build(self.version, fixture(self.version))
+        self.files = self.make_files(self.version)
+
+    def make_files(self, version):
+        with patch.object(cli, 'release_assets', return_value={}), \
+                patch.object(cli, 'assemble', return_value=self.signed), \
+                patch.object(cli.subprocess, 'check_output', side_effect=lambda args:
+                             self.source['package/' + args[-1].split(':npm/')[1]]):
+            return cli.release_files(version, 'a' * 40)
+
+    def test_bamboo_and_cli_share_one_archive(self):
+        meta = json.loads(self.files['package/package.json'])
+        self.assertEqual(meta['name'], '@bigduu/nova')
+        self.assertNotIn('scripts', meta)
+        self.assertEqual(meta['bin'], {'nova': 'bin/nova.js'})
+        self.assertEqual(meta['bambooRelease']['payload'].encode(), self.signed['bamboo-release.json'])
+        self.assertEqual(meta['bambooRelease']['signature'].encode(), self.signed['bamboo-release.json.sig'])
+        self.assertEqual(self.files['package/README.md'], self.source['package/README.md'])
+        for path, data in self.signed.items():
+            if path not in ('LICENSE', 'README.md'):
+                self.assertEqual(self.files['package/' + path], data)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'nova.tgz').write_bytes(cli.pack(self.files))
+            subprocess.run(['npm', 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund',
+                            './nova.tgz'], cwd=root, check=True, timeout=30)
+            self.assertTrue(os.access(root / 'node_modules/.bin/nova', os.X_OK))
+            self.assertTrue(os.access(root / 'node_modules/@bigduu/nova/bin/linux/nova', os.X_OK))
+
 
     def test_existing_version_must_match(self):
         data = cli.pack(self.files)
@@ -31,8 +62,8 @@ class CliTests(unittest.TestCase):
         self.assertTrue(cli.published(info, self.version, self.files, lambda url: data))
         with self.assertRaisesRegex(ValueError, 'integrity'):
             cli.published(info, self.version, self.files, lambda url: data + b'!')
-        with self.assertRaisesRegex(ValueError, 'install.js'):
-            cli.published(info, self.version, {**self.files, 'package/install.js': b'changed'}, lambda url: data)
+        with self.assertRaisesRegex(ValueError, 'bin/nova.js'):
+            cli.published(info, self.version, {**self.files, 'package/bin/nova.js': b'changed'}, lambda url: data)
         dist['tarball'] = 'https://example.invalid/override'
         with self.assertRaisesRegex(ValueError, 'URL'):
             cli.published(info, self.version, self.files, self.fail)
@@ -41,13 +72,13 @@ class CliTests(unittest.TestCase):
         for version, commit in [('0.3.6-beta', 'a' * 40), ('1.1.1', 'master'), ('01.0.0', 'a' * 40)]:
             with self.assertRaises(ValueError):
                 cli.release_files(version, commit)
-        with patch.object(cli, 'release_assets', return_value={}), \
-                patch.object(cli.subprocess, 'check_output', side_effect=lambda args:
-                             self.files['package/' + args[-1].split(':npm/')[1]]):
-            with self.assertRaisesRegex(ValueError, 'Missing release asset'):
-                cli.release_files(self.version, 'a' * 40)
-            with self.assertRaisesRegex(ValueError, 'identity'):
-                cli.release_files('999.999.999', 'a' * 40)
+        with self.assertRaisesRegex(ValueError, 'identity'):
+            self.make_files('999.999.999')
+        meta = json.loads(self.source['package/package.json'])
+        meta['scripts'] = {'postinstall': 'node install.js'}
+        self.source['package/package.json'] = json.dumps(meta).encode()
+        with self.assertRaisesRegex(ValueError, 'install contract'):
+            self.make_files(self.version)
 
     def test_no_implicit_bootstrap(self):
         with patch.object(cli, 'release_files', return_value=self.files), \
@@ -77,6 +108,10 @@ class CliTests(unittest.TestCase):
         for token in ('NPM_TOKEN', 'NODE_AUTH_TOKEN'):
             self.assertNotIn(token, release + source)
         dispatch = yaml.safe_load(release)['jobs']['dispatch-cli-npm']
+        self.assertNotIn('dispatch-plugin-npm', release)
+        self.assertFalse((WORKFLOWS / 'publish-plugin-npm.yml').exists())
+        self.assertIn("needs.plugin-manifest.outputs.signed == 'true'", dispatch['if'])
+        self.assertIn('"windows-arm64":$win_arm', release)
         self.assertEqual(dispatch['needs'], ['release-meta', 'plugin-manifest'])
         self.assertEqual(dispatch['permissions'], {'actions': 'write'})
         step, = dispatch['steps']

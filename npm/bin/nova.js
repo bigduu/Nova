@@ -1,41 +1,41 @@
 #!/usr/bin/env node
-// Thin launcher: exec the vendored Nova binary, passing stdio straight through
-// so the MCP stdio transport (the host talks JSON-RPC over our stdin/stdout)
-// is byte-for-byte transparent — this Node process just waits for nova to exit.
-//
-// Self-healing: if postinstall didn't vendor the binary (e.g. installed with
-// --ignore-scripts), download it now before the first launch.
-
 "use strict";
 
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
-const { spawnSync, execFileSync } = require("child_process");
-const { releaseFor, unsupportedMessage, binaryPath } = require("../install.js");
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
 
-function die(msg) {
-  process.stderr.write(`[nova] ${msg}\n`);
-  process.exit(1);
-}
-
-const release = releaseFor(os.platform(), os.arch());
-if (!release) die(unsupportedMessage(os.platform(), os.arch()));
-
-const BIN = binaryPath(release.binaryName);
-
-if (!fs.existsSync(BIN)) {
-  // Run the postinstall downloader synchronously, then continue.
-  try {
-    execFileSync(process.execPath, [path.join(__dirname, "..", "install.js")], { stdio: "inherit" });
-  } catch {}
-  if (!fs.existsSync(BIN)) {
-    die(
-      "the Nova binary is missing and could not be downloaded — check your network or install manually from https://github.com/bigduu/Nova/releases",
-    );
+// Relative to this launcher, including when npm invokes it via a global symlink.
+function binaryFor(platform, arch) {
+  if (arch !== "x64" && arch !== "arm64") return null;
+  switch (platform) {
+    case "darwin":
+      return "macos/nova";
+    case "linux":
+      return arch === "arm64" ? "linux-arm64/nova" : "linux/nova";
+    case "win32":
+      return arch === "arm64" ? "windows-arm64/nova.exe" : "windows/nova.exe";
+    default:
+      return null;
   }
 }
 
-const res = spawnSync(BIN, process.argv.slice(2), { stdio: "inherit" });
-if (res.error) die(`failed to launch nova: ${res.error.message}`);
-process.exit(res.status === null ? 1 : res.status);
+function launch() {
+  const binary = binaryFor(process.platform, process.arch);
+  if (!binary) {
+    console.error(`[nova] Unsupported platform: ${process.platform} ${process.arch}`);
+    return 1;
+  }
+
+  // Keep stdout byte-transparent for MCP clients, even on launch failures.
+  const child = spawnSync(path.join(__dirname, binary), process.argv.slice(2), {
+    stdio: "inherit",
+  });
+  if (child.error) {
+    console.error(`[nova] Failed to launch ${binary}: ${child.error.message}`);
+    return 1;
+  }
+  return child.status ?? 1;
+}
+
+if (require.main === module) process.exitCode = launch();
+module.exports = { binaryFor };

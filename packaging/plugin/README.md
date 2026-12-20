@@ -243,7 +243,7 @@ plugin-packaging defect.
 
 ## Linux
 
-The signed npm plugin contains Linux x64 and ARM64 binaries. A compatible Bamboo
+The unified `@bigduu/nova` package contains Linux x64 and ARM64 binaries. A compatible Bamboo
 host selects the matching signed executable for this architecture. The direct
 URL manifest supports one Linux artifact and targets x64 only. Use the native
 ARM64 archive for standalone ARM64 installations. See [Linux setup](https://github.com/bigduu/Nova#linux-desktop)

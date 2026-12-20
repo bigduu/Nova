@@ -1,5 +1,5 @@
-name: Publish Nova CLI to npm
-run-name: "Nova CLI ${{ inputs.version }} • ${{ inputs.operation }}"
+name: Publish Nova to npm
+run-name: "Nova ${{ inputs.version }} • ${{ inputs.operation }}"
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ on:
         type: string
         required: true
       operation:
-        description: Verify or publish the standalone launcher
+        description: Verify or publish the signed Nova package
         type: choice
         options: [verify, publish]
         required: true
@@ -69,7 +69,7 @@ jobs:
       github.repository == 'bigduu/Nova' && github.ref == 'refs/heads/master' &&
       inputs.operation == 'publish' && needs.verify.outputs.missing == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     environment: npm-cli
     permissions:
       id-token: write
@@ -81,7 +81,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ needs.verify.outputs.artifact }}
-      - name: Publish the verified launcher with npm Trusted Publishing
+      - name: Publish the verified Nova package with npm Trusted Publishing
         env:
           EXPECTED: ${{ needs.verify.outputs.sha256 }}
           VERSION: ${{ needs.verify.outputs.version }}
@@ -99,10 +99,10 @@ jobs:
 
           # An acknowledged upload can take minutes to reach every npm edge.
           # Retry reads only and check both the exact archive and the default tag.
-          deadline=$((SECONDS + 540))
+          deadline=$((SECONDS + 1080))
           verified=false
           while (( SECONDS < deadline )); do
-            if [[ "$verified" == false ]] && curl -fsS --connect-timeout 10 --max-time 30 \
+            if [[ "$verified" == false ]] && curl -fsS --connect-timeout 10 --max-time 120 \
               "$NPM_CONFIG_REGISTRY/$package/-/nova-$VERSION.tgz" -o published.tgz; then
               echo "$EXPECTED  published.tgz" | sha256sum -c - || exit 1
               verified=true
