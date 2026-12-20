@@ -4782,6 +4782,7 @@ mod tests {
             .arg("9.9.9")
             .arg("a".repeat(64))
             .arg("b".repeat(64))
+            .arg("c".repeat(64))
             .arg(&output)
             .status()
             .expect("run manifest generator");
@@ -4795,6 +4796,7 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&output).expect("read generated"))
                 .expect("parse generated");
         let _ = std::fs::remove_file(&output);
+        assert_eq!(generated["artifacts"]["linux"]["sha256"], "c".repeat(64));
         assert_eq!(
             generated["provides"]["prompts"], template["provides"]["prompts"],
             "release generation changed the reviewed nova_desktop prompt"
