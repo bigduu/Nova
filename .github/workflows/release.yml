@@ -141,8 +141,10 @@ jobs:
           VERSION="${{ needs.release-meta.outputs.version }}"
           APP_ASSET="nova-v${VERSION}-universal-apple-darwin-development-app.zip"
           packaging/macos/package-development-app.sh nova "$VERSION" app-dist
+          packaging/macos/package-development-dmg.sh app-dist "$VERSION"
           echo "app_sha256=$(shasum -a 256 "app-dist/$APP_ASSET" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
           echo "asset=app-dist/$APP_ASSET" >> "$GITHUB_OUTPUT"
+          echo "dmg=app-dist/${APP_ASSET%.zip}.dmg" >> "$GITHUB_OUTPUT"
 
       # A force-moved tag between release-meta and this fresh full checkout is
       # rejected before any public Release or package-manager update occurs.
@@ -183,9 +185,15 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
+            **Standalone Nova.app for macOS 14+ (development preview)**
+
+            Open the [disk image](https://github.com/${{ github.repository }}/releases/download/${{ needs.release-meta.outputs.tag }}/nova-v${{ needs.release-meta.outputs.version }}-universal-apple-darwin-development-app.dmg),
+            drag Nova.app to Applications and open the installed app from there.
+            Use the Nova menu bar item to manage permissions and models. The app
+            includes its own MCP executable. No separate CLI or Bamboo install is required.
+
             > [!WARNING]
-            > `nova-v${{ needs.release-meta.outputs.version }}-universal-apple-darwin-development-app.zip`
-            > is a **DEVELOPMENT ONLY** preview. It is ad-hoc signed and is not
+            > The DMG and ZIP both contain a **DEVELOPMENT ONLY** app. It is ad-hoc signed and is not
             > Developer ID signed, notarized, or stapled. Expect Gatekeeper/TCC
             > friction; do not treat this app archive as a production release.
             > The matching CLI supports explicit initial `nova app install
@@ -199,6 +207,8 @@ jobs:
             ${{ steps.pkg.outputs.asset }}.sha256
             ${{ steps.app_pkg.outputs.asset }}
             ${{ steps.app_pkg.outputs.asset }}.sha256
+            ${{ steps.app_pkg.outputs.dmg }}
+            ${{ steps.app_pkg.outputs.dmg }}.sha256
 
   build-linux:
     needs: release-meta
