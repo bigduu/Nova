@@ -245,6 +245,8 @@ jobs:
           exit $LASTEXITCODE
       - name: Run Windows CLI parsing without registration I/O
         run: cargo test --locked --bin nova cli_tests --verbose
+      - name: Check Windows Live and model center command routing
+        run: cargo test --locked --test model_center --verbose
       - name: Run managed MCP round trips and existing unconfigured entrypoint
         run: |
           $env:NOVA_TEST_CHROME_HOST = Join-Path $PWD "chrome/native-host/target/debug/nova-chrome-host.exe"

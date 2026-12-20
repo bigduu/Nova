@@ -62,6 +62,10 @@ async fn live_task_previews_and_missing_goals_do_not_start_the_panel() {
         let preview = String::from_utf8(output.stderr).unwrap();
         assert!(preview.contains("Chrome") && preview.contains("Preview only"));
     }
+    let blocked = invoke(&["live", "--execute", "打开 Chrome"]).await;
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("interactive terminal"));
+
     let search = invoke(&["live", "--engine", "bing", "--search", "打开 Chrome"]).await;
     assert!(search.status.success());
     let preview = String::from_utf8(search.stderr).unwrap();
