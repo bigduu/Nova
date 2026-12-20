@@ -6,8 +6,8 @@ name: Release
 # the same arm64 + x86_64 binary. In parallel, it also builds real (linked, not
 # just checked) Windows exes for x86_64 + aarch64 and attaches those to the same
 # Release as .zip + .sha256 — see the `build-windows`/`release-windows` jobs
-# below. The npm launcher (npm/install.js) downloads the matching Windows zip
-# on win32 x64 and ARM64. Homebrew remains macOS-only. Plugin manifests still
+# below. npm ships the signed release executables inside @bigduu/nova.
+# Homebrew remains macOS-only. Plugin manifests still
 # consume the archives by URL+checksum.
 # Finally, `plugin-manifest` fills in the committed `packaging/plugin/plugin.json`
 # template with this release's real version + archive checksums and publishes
@@ -486,12 +486,6 @@ jobs:
       # packaging/plugin/signing-key.pub for reference (bamboo's actual
       # trust root is its own baked-in default, not this file).
       #
-      # Decision — skip-with-warning, not fail, when the secret is unset:
-      # this lets the pipeline keep publishing (an UNSIGNED bundle, which
-      # bamboo will refuse without `--allow-unsigned`) instead of hard-
-      # breaking every release before the secret is provisioned. Once
-      # `NOVA_PLUGIN_SIGNING_KEY` is set and signing should be mandatory,
-      # flip the empty-key branch below from `exit 0` to `exit 1`.
       - name: Sign plugin bundle (ed25519)
         id: sign
         env:
@@ -501,9 +495,8 @@ jobs:
           BUNDLE="dist/nova-plugin-v${VERSION}.tar.gz"
 
           if [ -z "$NOVA_PLUGIN_SIGNING_KEY" ]; then
-            echo "::warning::NOVA_PLUGIN_SIGNING_KEY secret is not set — publishing an UNSIGNED plugin bundle ($BUNDLE has no .sig). Installing it will require bamboo's --allow-unsigned flag until the secret is provisioned. See packaging/plugin/signing-key.pub."
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::Signed release metadata is required for @bigduu/nova"
+            exit 1
           fi
 
           echo "$NOVA_PLUGIN_SIGNING_KEY" > signing_key.pem
@@ -522,15 +515,16 @@ jobs:
           set -euo pipefail
           RECEIPT="dist/nova-plugin-v${VERSION}.release.json"
           WIN_SHA=$(unzip -p "dist/nova-v${VERSION}-x86_64-pc-windows-msvc.zip" nova.exe | sha256sum | awk '{print $1}')
+          WIN_ARM_SHA=$(unzip -p "dist/nova-v${VERSION}-aarch64-pc-windows-msvc.zip" nova.exe | sha256sum | awk '{print $1}')
           LINUX_SHA=$(tar -xOzf "dist/nova-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" nova | sha256sum | awk '{print $1}')
           ARM_SHA=$(tar -xOzf "dist/nova-v${VERSION}-aarch64-unknown-linux-gnu.tar.gz" nova | sha256sum | awk '{print $1}')
-          jq -cn --arg version "$VERSION" --arg win "$WIN_SHA" \
+          jq -cn --arg version "$VERSION" --arg win "$WIN_SHA" --arg win_arm "$WIN_ARM_SHA" \
             --arg linux "$LINUX_SHA" --arg arm "$ARM_SHA" \
             --arg mac "${{ needs.build.outputs.executable_sha256 }}" --arg app "${{ needs.build.outputs.app_sha256 }}" \
             --arg bundle "$(sha256sum "$BUNDLE" | awk '{print $1}')" \
             --arg manifest "$(sha256sum dist/nova-plugin/plugin.json | awk '{print $1}')" \
             '{schema:"bamboo-plugin-release/v1",id:"nova",version:$version,sha256:$bundle,
-              manifest_sha256:$manifest,executable_sha256:{macos:$mac,windows:$win,linux:$linux,"linux-arm64":$arm},app_sha256:$app}' > "$RECEIPT"
+              manifest_sha256:$manifest,executable_sha256:{macos:$mac,windows:$win,"windows-arm64":$win_arm,linux:$linux,"linux-arm64":$arm},app_sha256:$app}' > "$RECEIPT"
           jq -e '[.sha256,.manifest_sha256,.executable_sha256[],.app_sha256] | all(test("^[0-9a-f]{64}$"))' "$RECEIPT"
           openssl pkeyutl -sign -inkey signing_key.pem -rawin -in "$RECEIPT" | xxd -p -c 256 > "$RECEIPT.sig"
           echo "signed=true" >> "$GITHUB_OUTPUT"
@@ -576,12 +570,6 @@ jobs:
             dist/nova-plugin-v${{ steps.manifest.outputs.version }}.json
             dist/nova-v${{ steps.manifest.outputs.version }}-*-unknown-linux-gnu.tar.gz*
 
-      # Attached in its own step (rather than folded into the files list
-      # above) because the .sig only exists when signing actually ran — see
-      # the skip-if-unset decision on "Sign plugin bundle" above. A second
-      # action-gh-release call updating the same just-created release
-      # matches this workflow's existing pattern (release-windows, and the
-      # step right above, both do this already).
       - name: Attach plugin signature to GitHub Release
         if: steps.sign.outputs.signed == 'true'
         uses: softprops/action-gh-release@v3
@@ -593,8 +581,8 @@ jobs:
             dist/nova-plugin-v${{ steps.manifest.outputs.version }}.release.json
             dist/nova-plugin-v${{ steps.manifest.outputs.version }}.release.json.sig
 
-  # Only the separate master publishers receive npm OIDC permissions.
-  dispatch-plugin-npm:
+  # Only the master publisher for the unified package has npm OIDC access.
+  dispatch-cli-npm:
     needs: [release-meta, plugin-manifest]
     if: >-
       !cancelled() && github.repository == 'bigduu/Nova' &&
@@ -604,28 +592,7 @@ jobs:
     permissions:
       actions: write
     steps:
-      - name: Queue the signed stable plugin for npm
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.release-meta.outputs.version }}
-          COMMIT: ${{ needs.release-meta.outputs.commit }}
-        run: |
-          [[ "$VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || exit 0
-          gh workflow run publish-plugin-npm.yml --repo bigduu/Nova --ref master \
-            -f version="$VERSION" -f operation=publish -f release_commit="$COMMIT"
-
-  # plugin-manifest also uploads the Linux CLI archives. Its npm publisher
-  # runs independently and has a different package and environment.
-  dispatch-cli-npm:
-    needs: [release-meta, plugin-manifest]
-    if: >-
-      !cancelled() && github.repository == 'bigduu/Nova' &&
-      needs.plugin-manifest.result == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Queue the standalone CLI for npm
+      - name: Queue the signed Nova package for npm
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.release-meta.outputs.version }}

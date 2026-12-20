@@ -1,4 +1,4 @@
-"""Prepare the standalone CLI from an immutable release without running its code."""
+"""Prepare the unified Nova npm package from an immutable release without running its code."""
 
 import base64
 import hashlib
@@ -10,11 +10,11 @@ import subprocess
 import sys
 import tempfile
 
-from plugin_npm import download, release_assets, tar_files
+from signed_release import MAX_BINARY, assemble, download, release_assets, tar_files
 
 NAME = '@bigduu/nova'
 REGISTRY = f'https://registry.npmjs.org/{NAME}'
-FILES = ('package.json', 'README.md', 'LICENSE', 'bin/nova.js', 'install.js')
+FILES = ('package.json', 'README.md', 'LICENSE', 'bin/nova.js')
 STABLE = re.compile(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}')
 
 
@@ -28,23 +28,32 @@ def release_files(version, commit):
     if (meta['name'] != NAME or meta['version'] != version
             or meta['repository']['url'] != 'git+https://github.com/bigduu/Nova.git'
             or meta['bin'] != {'nova': 'bin/nova.js'}
-            or meta['scripts'].get('postinstall') != 'node install.js'
+            or set(meta.get('scripts', {})) - {'test'}
+            or any(key in meta for key in ('dependencies', 'optionalDependencies', 'peerDependencies'))
             or meta['publishConfig'] != {'access': 'public'}):
-        raise ValueError('Unexpected CLI package identity or install contract')
-    targets = ['universal-apple-darwin.tar.gz', 'x86_64-pc-windows-msvc.zip',
-               'aarch64-pc-windows-msvc.zip']
-    if 'linux' in meta['os']:
-        targets += ['x86_64-unknown-linux-gnu.tar.gz', 'aarch64-unknown-linux-gnu.tar.gz']
-    for target in targets:
-        archive = f'nova-v{version}-{target}'
-        for name in (archive, archive + '.sha256'):
-            if not re.fullmatch('sha256:[0-9a-f]{64}', assets.get(name, '')):
-                raise ValueError(f'Missing release asset or digest for {name}')
+        raise ValueError('Unexpected Nova package identity or install contract')
+    signed = assemble(version, assets)
+    # The npm README describes both entry points. The original plugin README
+    # remains intact in the signed inner bundle used by Bamboo.
+    for path, data in signed.items():
+        if path not in ('README.md', 'LICENSE'):
+            files['package/' + path] = data
+    if set(meta['files']) != {path.removeprefix('package/') for path in files} - {'package.json'}:
+        raise ValueError('Unexpected npm file list')
+    meta.pop('scripts', None)
+    meta['bambooRelease'] = {
+        'payload': signed['bamboo-release.json'].decode(),
+        'signature': signed['bamboo-release.json.sig'].decode().strip(),
+    }
+    files['package/package.json'] = (json.dumps(meta, indent=2) + '\n').encode()
     return files
 
 
 def check_package(data, files):
-    actual = tar_files(data, set(files), 1024 * 1024, ('package/bin/nova.js',))
+    if len(data) > MAX_BINARY or sum(map(len, files.values())) > 512 * 1024 * 1024:
+        raise ValueError('Nova exceeds Bamboo npm archive limits')
+    executables = {name for name in files if name.startswith('package/bin/')}
+    actual = tar_files(data, set(files), MAX_BINARY, executables)
     for path, expected in files.items():
         if path == 'package/package.json':
             if json.loads(actual[path]) == json.loads(expected):
@@ -60,9 +69,10 @@ def pack(files):
             dest = root / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
-        (root / 'package/bin/nova.js').chmod(0o755)
-        subprocess.run(['npm', 'pack', '--ignore-scripts', '--silent', '--pack-destination', tmp],
-                       cwd=root / 'package', check=True, timeout=60)
+            if path.startswith('package/bin/'):
+                dest.chmod(0o755)
+        subprocess.run(['npm', 'pack', '--offline', '--ignore-scripts', '--silent', '--pack-destination', tmp],
+                       cwd=root / 'package', check=True, timeout=180)
         archive, = root.glob('*.tgz')
         data = archive.read_bytes()
     check_package(data, files)

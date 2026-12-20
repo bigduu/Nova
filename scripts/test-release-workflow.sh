@@ -252,7 +252,7 @@ print(f"release workflow YAML/DAG/shell checks passed ({len(jobs)} jobs)")
 PY
 # The development app is additive. These three existing distribution paths
 # must continue to resolve the original universal CLI tarball name.
-grep -F 'nova-v${VERSION}-universal-apple-darwin.tar.gz' "$ROOT/npm/install.js" >/dev/null
+grep -F 'universal-apple-darwin.tar.gz' "$ROOT/scripts/signed_release.py" >/dev/null
 grep -F 'nova-v${VERSION}-universal-apple-darwin.tar.gz' "$ROOT/packaging/plugin/generate-manifest.sh" >/dev/null
 grep -E 'nova-v[0-9.]+-universal-apple-darwin\.tar\.gz' "$ROOT/packaging/homebrew/nova.rb" >/dev/null
 echo "Homebrew/npm/Bamboo CLI asset contract checks passed"

@@ -34,7 +34,7 @@ the `--npx` adapter and isolated browser.
 
 ## Quick start
 
-After [installing Nova 0.3.7](#install), run `nova live` to open the floating
+After [installing Nova 0.3.8](#install), run `nova live` to open the floating
 orb. Click it, type a task and press Enter. Run `nova settings` to open the
 model center and choose a model or configure a connection.
 
@@ -439,10 +439,10 @@ confirmation, input and status verification. Set `BAMBOO_PORT` for a custom port
 | --- | --- |
 | macOS 14+ (standalone app) | [Nova.app development preview](#novaapp-development-preview) for Apple Silicon and Intel |
 | macOS 14+ (Homebrew) | `brew install bigduu/tap/nova` |
-| macOS 14+ (manual) | [`nova-v0.3.7-universal-apple-darwin.tar.gz`](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-universal-apple-darwin.tar.gz) |
-| Windows x86_64 | [`nova-v0.3.7-x86_64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-x86_64-pc-windows-msvc.zip) |
-| Windows ARM64 | [`nova-v0.3.7-aarch64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-aarch64-pc-windows-msvc.zip) |
-| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-aarch64-unknown-linux-gnu.tar.gz) · [Setup](#linux-desktop) |
+| macOS 14+ (manual) | [`nova-v0.3.8-universal-apple-darwin.tar.gz`](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-universal-apple-darwin.tar.gz) |
+| Windows x86_64 | [`nova-v0.3.8-x86_64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-x86_64-pc-windows-msvc.zip) |
+| Windows ARM64 | [`nova-v0.3.8-aarch64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-aarch64-pc-windows-msvc.zip) |
+| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-aarch64-unknown-linux-gnu.tar.gz) · [Setup](#linux-desktop) |
 
 ### Linux desktop
 
@@ -488,10 +488,18 @@ MCP client or grant macOS permissions. Run `which nova` to find the path to use
 below: usually `/opt/homebrew/bin/nova` on Apple Silicon and
 `/usr/local/bin/nova` on Intel Macs.
 
-**npm (macOS, Windows and Linux):** Homebrew stays the recommended macOS install.
-`@bigduu/nova` is a Node launcher that downloads the GitHub Release binary
-matching its package version and the host platform. It supports universal
-macOS, Windows and Linux x64 / ARM64. The MCP Registry name is `io.github.bigduu/nova`.
+**npm on macOS, Windows and Linux**
+
+Starting with 0.3.8, the CLI and compatible Bamboo hosts install **`@bigduu/nova`**.
+It includes the universal macOS executable, Windows and Linux x64 and ARM64
+executables, and the signed Bamboo integration. The CLI selects the bundled
+program for this computer without install scripts or a second download.
+The MCP Registry name is `io.github.bigduu/nova`.
+
+In Bamboo, use the Nova card to install or update. Bamboo verifies the signed
+release and manages the host executable separately from a global CLI install.
+Older hosts can keep their existing Nova installation until the host updates.
+The macOS managed MCP service still requires a separate Nova.app installation.
 
 ```sh
 npm install --global @bigduu/nova@latest
@@ -563,6 +571,7 @@ unrelated project. The npm package is `@bigduu/nova` (see above).
 | Path | What you get |
 | --- | --- |
 | [Published v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0) (Homebrew and release archives) | Screenshots, `zoom_region`, OCR, numbered marks with `click_mark`, mouse/keyboard input, AX/UIA actions including `ax_read` / `read_ui` / `ax_activate`, `inspect_app`, managed `nova mcp`, Nova.app development preview, optional Chrome DevTools sidecar, consent-based [Chrome bridge](chrome/README.md), windows/apps, clipboard, `batch_actions` (64-step limit + structured failure), `wait`. |
+| [v0.3.8](https://github.com/bigduu/Nova/releases/tag/v0.3.8) | One npm package for Nova Live, the CLI and Bamboo. |
 | [v0.3.7](https://github.com/bigduu/Nova/releases/tag/v0.3.7) | Run `nova live` to open the floating orb or pass a task for a terminal preview. `nova overlay` remains available. |
 | [v0.3.6](https://github.com/bigduu/Nova/releases/tag/v0.3.6) | Ships Linux x64 and ARM64 desktop builds with the native model center, floating panel, X11, Wayland screen sharing and accessible actions. |
 | [v0.3.5](https://github.com/bigduu/Nova/releases/tag/v0.3.5) | Adds the native NSH model center, verified downloads, local inference, HTTP streaming and voice input in Nova Live. |
@@ -983,7 +992,7 @@ Use the app archive and connector from the same release.
 
 ```sh
 nova app status
-nova app install --archive /absolute/path/to/nova-v0.3.7-universal-apple-darwin-development-app.zip \
+nova app install --archive /absolute/path/to/nova-v0.3.8-universal-apple-darwin-development-app.zip \
   --sha256 <64-hex-digits-from-a-trusted-release-or-catalogue>
 ```
 
@@ -1349,42 +1358,29 @@ x86_64/ARM64 archives and the Bamboo plugin bundle. The CLI `.tar.gz` name and
 checksum outputs stay unchanged for Homebrew and the Bamboo plugin
 manifest.
 
-After signed stable plugin assets are uploaded, Release dispatches
-`publish-plugin-npm.yml` on `master` for `@bigduu/nova-plugin`. Configure the
-npm trusted publisher for `bigduu/Nova`, that workflow file and the
-`npm-plugin` environment, restricted to `master`. The standalone CLI uses its own publisher.
-To check or retry a release without rebuilding, run **Publish Nova plugin to npm**
-on `master` with its version (omit `v`) and `verify` or `publish`. Existing
-versions must match the signed contents. Only newer stable versions can advance
-`latest`. The one-time `activate` operation uses release `0.3.1` to publish
-`0.3.1-oidc.0` under `oidc-check`, preserving the signed plugin and `latest`.
+### Publishing Nova to npm
 
-### Standalone CLI on npm
-
-For every stable release, Release dispatches [Publish Nova CLI to npm](https://github.com/bigduu/Nova/actions/workflows/publish-cli-npm.yml)
-on `master`. The read-only job checks the release tag, commit and platform assets,
-then packs the tagged `npm/` files without running lifecycle scripts. The
-`npm-cli` job uses GitHub OIDC to publish only that verified tarball with
-provenance. Existing versions are compared with the release and never overwritten.
-The workflow checks the downloaded bytes and `latest` after publishing.
+After signing the release, the release workflow dispatches [Publish Nova to npm](https://github.com/bigduu/Nova/actions/workflows/publish-cli-npm.yml)
+on `master`. A read-only job verifies the immutable tag, commit, signed bundle,
+release receipt and all five native programs. It packages them with the tagged
+launcher and README. The `npm-cli` job uses GitHub OIDC to publish this single
+archive with provenance. The workflow verifies the exact tarball and `latest`.
+The old `@bigduu/nova-plugin` package stays available for existing hosts through
+0.3.7 and receives no further releases.
 
 **One-time setup.** Restrict the GitHub environment `npm-cli` to the `master`
 branch. In [npm package settings](https://www.npmjs.com/package/@bigduu/nova/access),
 add a [GitHub Actions trusted publisher](https://docs.npmjs.com/trusted-publishers/)
 for `bigduu/Nova`, workflow filename `publish-cli-npm.yml`, environment `npm-cli`.
 Allow direct `npm publish`. Keep account 2FA enabled. No npm token is needed in
-GitHub. The package must already exist. For a new package, a maintainer can
-first run `verify` for a previous stable release (e.g. `0.3.5`), download the verified
-`cli.tgz` artifact, check its logged SHA-256, then publish it interactively
-with `npm publish ./cli.tgz --access public --ignore-scripts --tag bootstrap`.
-Register the publisher and publish the newer stable version within two days.
+GitHub. Keep the workflow filename and environment aligned with the trusted publisher.
 
-**Verify or retry.** Run the CLI workflow on `master` with the stable version,
+**Verify or retry.** Run the Nova workflow on `master` with the stable version,
 its full tag commit and `operation=verify`. To publish, change the operation to
-`publish`. This reuses the GitHub Release and leaves the Bodhi plugin untouched.
+`publish`. This reuses the signed GitHub Release without rebuilding it.
 
 ```sh
-version=0.3.7
+version=0.3.8
 gh workflow run publish-cli-npm.yml --repo bigduu/Nova --ref master \
   -f version="$version" -f release_commit="$(git rev-parse "v$version^{commit}")" -f operation=verify
 ```

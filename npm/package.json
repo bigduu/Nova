@@ -1,7 +1,7 @@
 {
   "name": "@bigduu/nova",
-  "version": "0.3.7",
-  "description": "Computer Use MCP server for macOS, Windows and Linux (X11 and Wayland). npx launcher that downloads the matching prebuilt GitHub Release binary.",
+  "version": "0.3.8",
+  "description": "Nova Live, desktop automation CLI and signed Bamboo integration for macOS, Windows and Linux (X11 and Wayland).",
   "keywords": [
     "mcp",
     "macos",
@@ -25,12 +25,21 @@
     "nova": "bin/nova.js"
   },
   "scripts": {
-    "postinstall": "node install.js",
-    "test": "node --test install.test.js"
+    "test": "node --test launcher.test.js"
   },
   "files": [
     "bin/nova.js",
-    "install.js",
+    "bin/macos/nova",
+    "bin/linux/nova",
+    "bin/linux-arm64/nova",
+    "bin/windows/nova.exe",
+    "bin/windows-arm64/nova.exe",
+    "bundle.tar.gz",
+    "bundle.tar.gz.sig",
+    "bamboo-release.json",
+    "bamboo-release.json.sig",
+    "plugin.json",
+    "skills/nova-grounding/SKILL.md",
     "README.md",
     "LICENSE"
   ],

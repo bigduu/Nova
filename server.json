@@ -6,13 +6,13 @@
     "url": "https://github.com/bigduu/Nova",
     "source": "github"
   },
-  "version": "0.3.7",
+  "version": "0.3.8",
   "websiteUrl": "https://github.com/bigduu/Nova#install",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@bigduu/nova",
-      "version": "0.3.7",
+      "version": "0.3.8",
       "transport": {
         "type": "stdio"
       }

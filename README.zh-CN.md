@@ -24,7 +24,7 @@
 
 ## 快速开始
 
-[安装 Nova 0.3.7](#安装) 后，运行 `nova live` 打开悬浮球。单击小球，输入任务并按回车。
+[安装 Nova 0.3.8](#安装) 后，运行 `nova live` 打开悬浮球。单击小球，输入任务并按回车。
 运行 `nova settings` 打开模型中心，选择模型或配置连接。
 
 也可以把任务直接传给 `nova live`，在终端预览。下面的第一条命令不会启动 Chrome。
@@ -347,10 +347,10 @@ python3 scripts/package-live-local.py --model-only minilm-zh-en-v1.zip
 | --- | --- |
 | macOS 14+（独立桌面应用） | [Nova.app 开发预览版](#novaapp-开发预览版)，支持 Apple 芯片与 Intel |
 | macOS 14+（Homebrew） | `brew install bigduu/tap/nova` |
-| macOS 14+（手动） | [`nova-v0.3.7-universal-apple-darwin.tar.gz`](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-universal-apple-darwin.tar.gz) |
-| Windows x86_64 | [`nova-v0.3.7-x86_64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-x86_64-pc-windows-msvc.zip) |
-| Windows ARM64 | [`nova-v0.3.7-aarch64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-aarch64-pc-windows-msvc.zip) |
-| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-aarch64-unknown-linux-gnu.tar.gz) · [配置说明](#linux-桌面版) |
+| macOS 14+（手动） | [`nova-v0.3.8-universal-apple-darwin.tar.gz`](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-universal-apple-darwin.tar.gz) |
+| Windows x86_64 | [`nova-v0.3.8-x86_64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-x86_64-pc-windows-msvc.zip) |
+| Windows ARM64 | [`nova-v0.3.8-aarch64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-aarch64-pc-windows-msvc.zip) |
+| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-aarch64-unknown-linux-gnu.tar.gz) · [配置说明](#linux-桌面版) |
 
 ### Linux 桌面版
 
@@ -395,10 +395,14 @@ nova --version
 权限。用 `which nova` 查看下面配置要填的路径：Apple Silicon 通常是
 `/opt/homebrew/bin/nova`，Intel Mac 通常是 `/usr/local/bin/nova`。
 
-**npm（macOS、Windows 和 Linux）：** macOS 上仍然推荐 Homebrew。`@bigduu/nova` 是一个
-Node 启动器，会从 GitHub Releases 下载与包版本和当前平台一致的二进制。支持 macOS universal
-以及 Windows、Linux x64 / ARM64。
-MCP Registry 名称是 `io.github.bigduu/nova`。
+**通过 npm 安装（macOS、Windows 和 Linux）**
+
+从 0.3.8 起，终端和支持统一安装的 Bamboo 都使用 **`@bigduu/nova`**。
+包内包含 macOS 通用程序、Windows 和 Linux 的 x64 与 ARM64 程序，以及通过签名验证的 Bamboo 集成文件。
+CLI 直接运行当前平台对应的程序，不需要安装脚本或二次下载。MCP Registry 名称为 `io.github.bigduu/nova`。
+
+在 Bamboo 中通过 Nova 卡片安装或更新即可。Bamboo 会验证签名并单独管理本机程序，终端的全局安装互不影响。
+旧版 Bamboo 可以保留已有安装，等宿主升级后再更新 Nova。macOS 托管 MCP 仍需单独安装 Nova.app。
 
 ```sh
 npm install --global @bigduu/nova@latest
@@ -449,6 +453,7 @@ macOS 上产物是 `target/release/nova`，Windows 上是 `target/release/nova.e
 | 途径 | 能用到什么 |
 | --- | --- |
 | [已发布的 v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0)（Homebrew 和 release 压缩包） | 截图、`zoom_region`、OCR、编号标记与 `click_mark`、鼠标键盘输入、含 `ax_read` / `read_ui` / `ax_activate` 的 AX/UIA 操作、`inspect_app`、托管的 `nova mcp`、Nova.app 开发预览版、可选 Chrome DevTools 旁路服务、需逐页配对的 [Chrome 桥](chrome/README.md)、窗口/应用、剪贴板、`batch_actions`（64 步上限 + 结构化失败）、`wait`。 |
+| [v0.3.8](https://github.com/bigduu/Nova/releases/tag/v0.3.8) | Nova Live、CLI 和 Bamboo 使用同一个 npm 包。 |
 | [v0.3.7](https://github.com/bigduu/Nova/releases/tag/v0.3.7) | 运行 `nova live` 打开悬浮球，附带任务时在终端预览。保留 `nova overlay`。 |
 | [v0.3.6](https://github.com/bigduu/Nova/releases/tag/v0.3.6) | 发布 Linux x64 和 ARM64 桌面版，支持原生模型中心、悬浮球、X11、Wayland 屏幕共享与无障碍操作。 |
 | [v0.3.5](https://github.com/bigduu/Nova/releases/tag/v0.3.5) | 新增 NSH 原生模型中心、模型下载校验、本地推理、HTTP 流式连接和 Nova Live 语音输入。 |
@@ -1038,30 +1043,26 @@ cargo clippy --all-targets
 后续任务附加 Windows x86_64/ARM64 原生压缩包和 Bamboo 插件包。CLI `.tar.gz` 的文件名和校验值
 输出保持不变，供 Homebrew 和 Bamboo 插件清单使用。
 
-### 独立 CLI 的 npm 发布
+### 发布 Nova 到 npm
 
-每次发布稳定版时，Release 都会在 `master` 上触发
-[Publish Nova CLI to npm](https://github.com/bigduu/Nova/actions/workflows/publish-cli-npm.yml)。
-只读任务核对版本标签、提交和各平台安装包，从对应标签的 `npm/` 目录打包，打包时禁用生命周期脚本。
-发布任务在 `npm-cli` 环境中通过 GitHub OIDC 发布已校验的压缩包并附带来源证明。
+稳定版签名完成后，Release 在 `master` 上触发
+[Publish Nova to npm](https://github.com/bigduu/Nova/actions/workflows/publish-cli-npm.yml)。
+只读任务核对版本标签、提交、签名内包、发布凭据和五个原生程序，与对应标签下的启动器和说明文件一起打包。
+发布任务在 `npm-cli` 环境中通过 GitHub OIDC 发布这一份压缩包并附带来源证明。
 已有版本会核对内容并跳过发布。新版本发布后会回读压缩包并核对 `latest`。
-Bodhi 使用的 `@bigduu/nova-plugin` 继续由 `publish-plugin-npm.yml` 和 `npm-plugin` 环境独立发布。
+旧的 `@bigduu/nova-plugin` 保留到 0.3.7，供旧版宿主使用，后续版本只发布 `@bigduu/nova`。
 
 **首次配置**。将 GitHub 的 `npm-cli` 环境限制为仅允许 `master` 分支。在
 [npm 包设置](https://www.npmjs.com/package/@bigduu/nova/access)中添加
 [GitHub Actions Trusted Publisher](https://docs.npmjs.com/trusted-publishers/)，
 仓库填 `bigduu/Nova`，工作流文件名填 `publish-cli-npm.yml`，环境填 `npm-cli`，
 授权直接执行 `npm publish`。保留账号二次验证，GitHub 无需配置 npm 令牌。
-npm 要求包已经存在。首次建包时，维护者可以针对上一个正式版本（如 `0.3.5`）运行 `verify`，
-下载产物中的 `cli.tgz` 并核对日志里的 SHA-256，再执行
-`npm publish ./cli.tgz --access public --ignore-scripts --tag bootstrap` 完成本人验证。
-绑定后须在两天内通过工作流成功发布更新的正式版本。
 
 **验证或重试**。在 `master` 上指定稳定版版本号、标签对应的完整提交和 `operation=verify`。
-正式发布时将操作改为 `publish`。重试会复用 GitHub Release，保持 Bodhi 插件不变。
+正式发布时将操作改为 `publish`。重试会复用已签名的 GitHub Release，无需重新构建。
 
 ```sh
-version=0.3.7
+version=0.3.8
 gh workflow run publish-cli-npm.yml --repo bigduu/Nova --ref master \
   -f version="$version" -f release_commit="$(git rev-parse "v$version^{commit}")" -f operation=verify
 ```
