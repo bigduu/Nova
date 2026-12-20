@@ -24,7 +24,8 @@ async fn settings_is_a_native_desktop_command() {
     let output = invoke(&["settings", "--help"]).await;
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
-    assert!(help.contains("native") && help.contains("nova settings"));
+    let usage = format!("nova{} settings", std::env::consts::EXE_SUFFIX);
+    assert!(help.contains("native") && help.contains(&usage), "{help}");
     assert!(!help.contains("http") && !help.contains("browser"));
 }
 
