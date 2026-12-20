@@ -19,7 +19,7 @@ use crate::{
     provider::ModelClient,
 };
 use anyhow::{ensure, Context, Result};
-use browser::open_chrome_request;
+pub(crate) use browser::{launch_chrome, open_chrome_request};
 use controls::tr;
 use std::{
     cell::RefCell,
@@ -540,7 +540,7 @@ impl Drop for Cue {
     }
 }
 
-/// The terminal remains the sole approval source when using nova live.
+/// A Live task with a goal keeps approvals in the terminal.
 pub fn terminal(runtime: &Runtime, options: live::Options) -> Result<()> {
     if !options.executing_window() {
         return crate::run_desktop_service(runtime, live::run(options));

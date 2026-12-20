@@ -22,6 +22,21 @@
 真实的 MCP 调用）。它在 Linux 上录制，因此不代表 macOS/Windows 原生桌面操作，不包含模型
 推理，也不是发布版二进制。复现说明里解释了 `--npx` 适配器和隔离浏览器的用法。
 
+## 快速开始
+
+[安装 Nova 0.3.7](#安装) 后，运行 `nova live` 打开悬浮球。单击小球，输入任务并按回车。
+运行 `nova settings` 打开模型中心，选择模型或配置连接。
+
+也可以把任务直接传给 `nova live`，在终端预览。下面的第一条命令不会启动 Chrome。
+如需启动，运行 `nova live --execute "打开 Chrome"` 并按终端提示确认。
+使用最后一条命令时，请将「演示」和「保存」替换为实际可见的窗口标题和按钮名称。
+
+```sh
+nova live "打开 Chrome"
+nova live --search --engine bing "Rust 编程语言"
+nova live --window "演示" --local-only "点击 保存"
+```
+
 ## 模型中心
 
 在 Mac 状态栏的 Nova 菜单选择**模型与连接**，也可以运行 `nova settings`。
@@ -52,12 +67,13 @@
 
 ## 桌面浮窗（开发预览）
 
-运行 `nova overlay`，或在 macOS 的 Nova.app 菜单中选择 **Show / Hide Nova Live**。
+运行 `nova live` 打开悬浮球。原有命令 `nova overlay` 仍然可用。
+macOS 也可在 Nova.app 菜单中选择 **Show / Hide Nova Live**。
 拖动小球或左侧 Logo 移动浮窗，单击切换收起和展开。浮窗在普通应用上方，展开时只有
 Logo 和一行输入框。按回车提交，回答显示在上方，长回答可以滚动。按 Esc 停止，
 空闲时按 Esc 收起。用 ⌘W 或 Alt+F4 关闭浮窗。
 
-使用默认后端时，输入 `打开 Chrome` 或 `打开 Chrome，然后用 Google 搜索杭州天气` 并回车即可。
+在浮窗中使用默认后端时，输入 `打开 Chrome` 或 `打开 Chrome，然后用 Google 搜索杭州天气` 并回车即可。
 明确的启动和公开搜索指令在本机直接处理，无需再次确认。搜索会在常用的 Chrome 配置中打开，
 将关键词交给所选搜索引擎，可能留下浏览记录。可以指定百度、Google 或 Bing。未指定时优先使用
 `NOVA_SEARCH_ENGINE`，否则按系统地区选择（中国用百度，其他地区用 Google）。
@@ -140,7 +156,7 @@ nova agent --mcp-server calendar --execute "List tomorrow's meetings"
 日程和天气取决于已授权的工具或可读的桌面内容。请配套使用支持本机 MCP 调用的
 Bamboo 源码版本，旧版本可能列得出工具，执行时返回 HTTP 404。
 
-## Nova Live（macOS 和 Windows v0.3.3 预览）
+## 在终端使用 Nova Live
 
 指定 `--window` 时，Live 默认按以下顺序选择操作方式。省略 `--execute` 只预览。
 
@@ -157,7 +173,8 @@ Bamboo 源码版本，旧版本可能列得出工具，执行时返回 HTTP 404�
 
 如需保证任务和截图都不离开本机，请加 `--local-only`。使用企业工具查日程等任务请用 `nova agent`。
 
-省略 `--window` 时，Nova 只发送任务文字。模型可提出一次公开网页搜索、询问缺失信息或停止。
+省略 `--window` 时，Nova 会在本机识别明确的 Chrome 启动请求，例如 `nova live "打开 Chrome"`。
+需要模型规划搜索时，Nova 只发送任务文字。模型可提出一次公开网页搜索、询问缺失信息或停止。
 确认前请核对搜索引擎和关键词。已有确切关键词时，可加 `--search` 跳过模型。
 
 可以在指令里点名百度、必应或 Google，也可以用 `--engine` 指定。
@@ -330,10 +347,10 @@ python3 scripts/package-live-local.py --model-only minilm-zh-en-v1.zip
 | --- | --- |
 | macOS 14+（独立桌面应用） | [Nova.app 开发预览版](#novaapp-开发预览版)，支持 Apple 芯片与 Intel |
 | macOS 14+（Homebrew） | `brew install bigduu/tap/nova` |
-| macOS 14+（手动） | 从 [Releases](https://github.com/bigduu/Nova/releases/latest) 下载 `nova-v<version>-universal-apple-darwin.tar.gz` |
-| Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
-| Windows ARM64 | `nova-v<version>-aarch64-pc-windows-msvc.zip` |
-| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.6/nova-v0.3.6-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.6/nova-v0.3.6-aarch64-unknown-linux-gnu.tar.gz) · [配置说明](#linux-桌面版) |
+| macOS 14+（手动） | [`nova-v0.3.7-universal-apple-darwin.tar.gz`](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-universal-apple-darwin.tar.gz) |
+| Windows x86_64 | [`nova-v0.3.7-x86_64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-x86_64-pc-windows-msvc.zip) |
+| Windows ARM64 | [`nova-v0.3.7-aarch64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-aarch64-pc-windows-msvc.zip) |
+| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.7/nova-v0.3.7-aarch64-unknown-linux-gnu.tar.gz) · [配置说明](#linux-桌面版) |
 
 ### Linux 桌面版
 
@@ -347,7 +364,7 @@ sudo apt install build-essential pkg-config libgtk-4-dev libssl-dev libglib2.0-b
   tesseract-ocr tesseract-ocr-chi-sim fonts-noto-cjk
 cargo install --locked --path . --features linux-desktop
 nova settings
-nova overlay
+nova live
 ```
 
 - **模型中心**使用 NSH 的 GTK 窗口。可下载、续传和校验模型，连接 Bamboo 或兼容 OpenAI 的 HTTP 服务（SSE 或 JSON）。在 Linux 上运行本地模型需连接本机推理服务。Apple Silicon 推理脚本和语音听写不适用。保存密钥需要会话 D-Bus 和已解锁的 Secret Service 密钥环，也可在配置文件中指定环境变量名。
@@ -384,8 +401,9 @@ Node 启动器，会从 GitHub Releases 下载与包版本和当前平台一致�
 MCP Registry 名称是 `io.github.bigduu/nova`。
 
 ```sh
-npx @bigduu/nova --version
-npm i -g @bigduu/nova
+npm install --global @bigduu/nova@latest
+nova --version
+nova live
 ```
 
 MCP 客户端如果不能回答安装提示，请给 `npx` 加上 `-y`：
@@ -431,6 +449,7 @@ macOS 上产物是 `target/release/nova`，Windows 上是 `target/release/nova.e
 | 途径 | 能用到什么 |
 | --- | --- |
 | [已发布的 v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0)（Homebrew 和 release 压缩包） | 截图、`zoom_region`、OCR、编号标记与 `click_mark`、鼠标键盘输入、含 `ax_read` / `read_ui` / `ax_activate` 的 AX/UIA 操作、`inspect_app`、托管的 `nova mcp`、Nova.app 开发预览版、可选 Chrome DevTools 旁路服务、需逐页配对的 [Chrome 桥](chrome/README.md)、窗口/应用、剪贴板、`batch_actions`（64 步上限 + 结构化失败）、`wait`。 |
+| [v0.3.7](https://github.com/bigduu/Nova/releases/tag/v0.3.7) | 运行 `nova live` 打开悬浮球，附带任务时在终端预览。保留 `nova overlay`。 |
 | [v0.3.6](https://github.com/bigduu/Nova/releases/tag/v0.3.6) | 发布 Linux x64 和 ARM64 桌面版，支持原生模型中心、悬浮球、X11、Wayland 屏幕共享与无障碍操作。 |
 | [v0.3.5](https://github.com/bigduu/Nova/releases/tag/v0.3.5) | 新增 NSH 原生模型中心、模型下载校验、本地推理、HTTP 流式连接和 Nova Live 语音输入。 |
 | [v0.3.4](https://github.com/bigduu/Nova/releases/tag/v0.3.4) | 对插件发布信息签名，Bamboo 可独立验证 npm 更新。 |
@@ -1042,7 +1061,7 @@ npm 要求包已经存在。首次建包时，维护者可以针对上一个正�
 正式发布时将操作改为 `publish`。重试会复用 GitHub Release，保持 Bodhi 插件不变。
 
 ```sh
-version=0.3.6
+version=0.3.7
 gh workflow run publish-cli-npm.yml --repo bigduu/Nova --ref master \
   -f version="$version" -f release_commit="$(git rev-parse "v$version^{commit}")" -f operation=verify
 ```

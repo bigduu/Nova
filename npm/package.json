@@ -1,6 +1,6 @@
 {
   "name": "@bigduu/nova",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "Computer Use MCP server for macOS, Windows and Linux (X11 and Wayland). npx launcher that downloads the matching prebuilt GitHub Release binary.",
   "keywords": [
     "mcp",

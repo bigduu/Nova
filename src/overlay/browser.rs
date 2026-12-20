@@ -34,7 +34,7 @@ fn after_chrome(text: &str) -> Option<&str> {
     strip(app, &["google chrome", "chrome", "谷歌浏览器"])
 }
 
-pub(super) fn open_chrome_request(goal: &str) -> bool {
+pub(crate) fn open_chrome_request(goal: &str) -> bool {
     after_chrome(&command(goal).to_ascii_lowercase()) == Some("")
 }
 
@@ -183,22 +183,28 @@ fn invalid_search() -> String {
     .into()
 }
 
+pub(crate) fn launch_chrome() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        nova::search::launch_chrome()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let name = if cfg!(windows) {
+            "chrome.exe"
+        } else {
+            "Google Chrome"
+        };
+        nova::tools::application::open_application(name).map_err(anyhow::Error::from)
+    }
+}
+
 impl Turn {
     pub(super) async fn open_chrome(&mut self) -> Result<String> {
         let cancel = self.cancel.clone();
         let result = tokio::task::spawn_blocking(move || {
             ensure!(!cancel.is_cancelled(), "cancelled");
-            #[cfg(target_os = "linux")]
-            return nova::search::launch_chrome();
-            #[cfg(not(target_os = "linux"))]
-            {
-                let name = if cfg!(windows) {
-                    "chrome.exe"
-                } else {
-                    "Google Chrome"
-                };
-                nova::tools::application::open_application(name).map_err(anyhow::Error::from)
-            }
+            launch_chrome()
         })
         .await?;
         Ok(if result.is_ok() {

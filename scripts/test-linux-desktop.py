@@ -71,7 +71,7 @@ def desktop(nova):
         assert first.poll() is None and wait_for_window("Nova .* Model Center") == window
         sp.run(["xdotool", "windowactivate", "--sync", window, "key", "alt+F4"], check=True)
         assert first.wait(8) == 0
-    with process(nova, "overlay"):
+    with process(nova, "live"):
         orb = wait_for_window("^Nova Live$")
         def width():
             return int(re.search(r"WIDTH=(\d+)", sp.check_output(

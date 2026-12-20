@@ -176,14 +176,16 @@ enum Commands {
     #[cfg(nova_desktop)]
     Agent(agent::Options),
 
-    /// Start the floating Nova Live panel without an MCP host.
-    Overlay,
+    /// Open the Nova Live floating panel, or preview a task when given a goal.
+    #[command(visible_alias = "overlay")]
+    Live {
+        #[cfg(nova_desktop)]
+        #[command(flatten)]
+        task: Option<live::Options>,
+    },
+
     /// Send one text request to the configured ACP agent.
     Acp { goal: String },
-
-    /// Plan a web search or operate one window (preview by default).
-    #[cfg(nova_desktop)]
-    Live(live::Options),
 
     /// Inspect or explicitly install the independent Nova.app (macOS only).
     App {
@@ -325,7 +327,10 @@ fn main() -> Result<()> {
         .context("create Nova async runtime")?;
 
     #[cfg(not(nova_desktop))]
-    if matches!(cli.command, Some(Commands::Settings | Commands::Overlay)) {
+    if matches!(
+        cli.command,
+        Some(Commands::Settings | Commands::Live { .. })
+    ) {
         anyhow::bail!("Nova desktop windows are unavailable: {PLATFORM_DIAG}");
     }
 
@@ -388,7 +393,7 @@ fn main() -> Result<()> {
     platform_startup_bootstrap();
 
     #[cfg(nova_desktop)]
-    if matches!(cli.command, Some(Commands::Overlay)) {
+    if matches!(cli.command, Some(Commands::Live { task: None })) {
         let result = overlay::run(&runtime);
         runtime.shutdown_timeout(std::time::Duration::from_secs(1));
         return result;
@@ -406,7 +411,10 @@ fn main() -> Result<()> {
     }
 
     #[cfg(nova_desktop)]
-    if let Some(Commands::Live(options)) = cli.command {
+    if let Some(Commands::Live {
+        task: Some(options),
+    }) = cli.command
+    {
         let result = overlay::terminal(&runtime, options);
         // A takeover may cancel a pending terminal read. Never wait on stdin at exit.
         runtime.shutdown_background();
@@ -1228,6 +1236,33 @@ fn log_platform_permissions() {
 #[cfg(test)]
 mod cli_tests {
     use super::*;
+
+    #[cfg(nova_desktop)]
+    #[test]
+    fn live_without_a_task_and_legacy_overlay_open_the_same_panel() {
+        for command in ["live", "overlay"] {
+            assert!(matches!(
+                Cli::try_parse_from(["nova", command]).unwrap().command,
+                Some(Commands::Live { task: None })
+            ));
+        }
+        for args in [
+            &["nova", "live", "--execute"][..],
+            &["nova", "live", "--window", "Demo"],
+            &["nova", "live", "--search"],
+            &["nova", "live", "--max-steps", "6"],
+            &["nova", "--connect", "live"],
+            &["nova", "--http", "overlay"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_err(), "{args:?}");
+        }
+        assert!(matches!(
+            Cli::try_parse_from(["nova", "live", "打开 Chrome"])
+                .unwrap()
+                .command,
+            Some(Commands::Live { task: Some(_) })
+        ));
+    }
 
     #[cfg(windows)]
     #[test]

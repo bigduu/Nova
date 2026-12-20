@@ -32,7 +32,9 @@ use std::{io::IsTerminal, time::Duration};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio_util::task::AbortOnDropHandle;
 
+// A bare invocation opens the panel. Any explicit task flag requires a goal.
 #[derive(Debug, Args)]
+#[group(requires = "goal")]
 pub struct Options {
     /// Unique visible title or app substring. May share button labels or screenshots unless --local-only.
     #[arg(long)]
@@ -98,7 +100,8 @@ pub struct Options {
     /// Finish when this exact status text appears in the selected window.
     #[arg(long, requires = "window")]
     expect: Option<String>,
-    /// Describe a search in any language, or give a task for --window. Preview may use the configured model.
+    /// Open Chrome, describe a search, or give a task for --window. Preview may use the configured model.
+    #[arg(required = false)]
     goal: String,
 }
 
@@ -951,8 +954,8 @@ fn select_engine(
     Ok(region_default(locale.trim()))
 }
 
-// Without an explicitly selected window the only permitted operation is a
-// search with a fixed provider. The planner never supplies a URL or command.
+// The planner can only propose a search, never a URL or command.
+// Chrome launch is matched directly against the user's original words.
 async fn search_query(options: &Options) -> Result<(SearchEngine, String)> {
     ensure!(
         options.window.is_none() && !options.local_only && options.expect.is_none(),
@@ -1042,10 +1045,21 @@ pub(crate) async fn panel(
     Ok(tr("The operation has ended.", "操作已结束。").into())
 }
 
-pub async fn run(mut options: Options) -> Result<()> {
-    if !options.local_only && !options.search {
-        options.configure_backend(config::load()?.backend)?;
+async fn confirm_browser(execute: bool, prompt: &str) -> Result<bool> {
+    if !execute {
+        eprintln!("Preview only. No browser opened.");
+        return Ok(false);
     }
+    eprintln!("Type yes to {prompt}, or press Return to cancel.");
+    let mut answer = String::new();
+    BufReader::new(tokio::io::stdin())
+        .read_line(&mut answer)
+        .await?;
+    ensure!(answer.trim() == "yes", "cancelled");
+    Ok(true)
+}
+
+pub async fn run(mut options: Options) -> Result<()> {
     ensure!(
         !options.goal.trim().is_empty() && options.goal.len() <= 8192,
         "provide a window and a task of at most 8192 bytes"
@@ -1058,22 +1072,29 @@ pub async fn run(mut options: Options) -> Result<()> {
         options.expect.as_deref().is_none_or(plan::valid_label),
         "invalid expected status"
     );
+    if options.window.is_none()
+        && !options.search
+        && options.engine.is_none()
+        && overlay::open_chrome_request(&options.goal)
+    {
+        eprintln!("Open Google Chrome.");
+        if confirm_browser(options.execute, "open Google Chrome").await? {
+            tokio::task::spawn_blocking(overlay::launch_chrome).await??;
+        }
+        return Ok(());
+    }
+    if !options.local_only && !options.search {
+        options.configure_backend(config::load()?.backend)?;
+    }
     let Some(window) = options.window.as_ref() else {
         let (engine, query) = search_query(&options).await?;
         #[cfg(not(target_os = "macos"))]
         eprintln!("Open {engine:?} in your default browser with query {query:?}. This may appear in browser history.");
         #[cfg(target_os = "macos")]
         eprintln!("Open a temporary Chrome window and send this query to {engine:?}: {query:?}");
-        if !options.execute {
-            eprintln!("Preview only. No browser opened.");
+        if !confirm_browser(options.execute, "open and submit").await? {
             return Ok(());
         }
-        eprintln!("Type yes to open and submit, or press Return to cancel.");
-        let mut answer = String::new();
-        BufReader::new(tokio::io::stdin())
-            .read_line(&mut answer)
-            .await?;
-        ensure!(answer.trim() == "yes", "cancelled");
         #[cfg(target_os = "macos")]
         return nova::browser::web_search(engine, &query).await;
         #[cfg(not(target_os = "macos"))]

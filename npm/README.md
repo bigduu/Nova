@@ -8,8 +8,26 @@ package version and current machine, then checks the published `.sha256`.
 MCP Registry name: `io.github.bigduu/nova`.
 
 ```sh
-npx @bigduu/nova --version
-npm i -g @bigduu/nova
+npm install --global @bigduu/nova@latest
+nova --version
+nova live
+```
+
+In [Nova 0.3.7](https://github.com/bigduu/Nova/releases/tag/v0.3.7),
+`nova live` opens the floating orb. Click it to type a request. The existing
+`nova overlay` command opens the same panel. Use `nova settings` to open the
+model center. To try the orb without installing globally, run
+`npx -y @bigduu/nova@0.3.7 live`.
+
+Pass a task to `nova live` to preview it in the terminal. For example,
+`nova live "打开 Chrome"` shows the proposed action without launching Chrome.
+To proceed, run `nova live --execute "Open Chrome"` and confirm in the terminal.
+Use `--search` for literal keywords or `--window` to target a visible window.
+
+```sh
+nova live "Open Chrome"
+nova live --search --engine bing "Rust programming language"
+nova live --window "Demo" --local-only "Click Save"
 ```
 
 | Platform | Release asset |
