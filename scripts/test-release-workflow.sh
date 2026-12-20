@@ -9,10 +9,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKFLOW="$ROOT/.github/workflows/release.yml"
 
-bash -n \
+for script in \
   "$ROOT/packaging/macos/package-development-app.sh" \
+  "$ROOT/packaging/macos/package-development-dmg.sh" \
   "$ROOT/scripts/verify-release-immutable.sh" \
-  "$ROOT/scripts/verify-release-tag.sh"
+  "$ROOT/scripts/verify-release-tag.sh"; do
+  bash -n "$script"
+done
 
 # Keep the committed master artwork suitable for the largest macOS icon
 # representation without depending on Pillow or ImageMagick in CI.
@@ -105,7 +108,7 @@ if not release_actions or set(release_actions) != {"softprops/action-gh-release@
     raise SystemExit(f"all release uploads must use action-gh-release@v3: {release_actions}")
 
 # Preserve the original CLI artifact outputs and prove the first upload includes
-# both CLI/app archives and both checksum sidecars.
+# the CLI, app ZIP, standalone disk image and all checksum sidecars.
 build_outputs = jobs["build"].get("outputs", {})
 expected_build_outputs = {
     "version": "${{ needs.release-meta.outputs.version }}",
@@ -127,6 +130,8 @@ expected_uploads = {
     "${{ steps.pkg.outputs.asset }}.sha256",
     "${{ steps.app_pkg.outputs.asset }}",
     "${{ steps.app_pkg.outputs.asset }}.sha256",
+    "${{ steps.app_pkg.outputs.dmg }}",
+    "${{ steps.app_pkg.outputs.dmg }}.sha256",
 }
 if uploaded_files != expected_uploads:
     raise SystemExit(f"primary release upload contract changed: {sorted(uploaded_files)}")
@@ -159,6 +164,8 @@ for expression in (
 required_text = (
     "nova-v${VERSION}-universal-apple-darwin.tar.gz",
     "nova-v${VERSION}-universal-apple-darwin-development-app.zip",
+    'packaging/macos/package-development-dmg.sh app-dist "$VERSION"',
+    'dmg=app-dist/${APP_ASSET%.zip}.dmg',
     "scripts/verify-release-tag.sh",
     "concurrency:",
     "Re-verify tag immediately before publishing",
@@ -372,6 +379,7 @@ printf '%s\n' \
   'case "${1:-}" in' \
   '  --version) echo "nova ${MOCK_NOVA_VERSION}" ;;' \
   '  --help) echo "mock help" ;;' \
+  '  mcp) [[ "$2" == --help ]] ;;' \
   '  *) exit 2 ;;' \
   'esac' > "$MOCK_SOURCE"
 sed 's/^MOCK_ARCHS=.*/MOCK_ARCHS=arm64/' "$MOCK_SOURCE" > "$THIN_SOURCE"
@@ -545,6 +553,46 @@ diff -u "$TEST_DIRECTORY/expected-thin-lipo.log" "$THIN_LIPO_LOG"
 [[ ! -e "$THIN_OUTPUT/nova-v1.2.3-universal-apple-darwin-development-app.zip" ]]
 
 echo "mock Nova.app assembly/signing/archive and thin-binary rejection checks passed"
+
+# Package the exact same bundle for Finder. The actual macOS release job uses
+# hdiutil create and verify, with no need for a GUI or a mounted disk image.
+cat > "$MOCK_BIN/ditto" <<'MOCK'
+#!/usr/bin/env bash
+cp -R "$1" "$2"
+MOCK
+cat > "$MOCK_BIN/plutil" <<'MOCK'
+#!/usr/bin/env bash
+python3 -c 'import plistlib,sys;print(plistlib.load(open(sys.argv[2],"rb"))[sys.argv[1]])' "$2" "$4"
+MOCK
+cat > "$MOCK_BIN/hdiutil" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  create)
+    [[ "$5" == -srcfolder ]]
+    [[ "$(readlink "$6/Applications")" == /Applications ]]
+    diff -r "$6/Nova.app" "$MOCK_APP"
+    printf 'mock dmg\n' > "${@: -1}"
+    ;;
+  verify) [[ "$3" == *.dmg && -s "$3" && "${FAIL_VERIFY:-0}" == 0 ]] ;;
+  *) exit 2 ;;
+esac
+MOCK
+chmod +x "$MOCK_BIN/hdiutil"
+package_dmg() {
+  PATH="$MOCK_BIN:$PATH" MOCK_APP="$APP" MOCK_NOVA_VERSION="1.2.3-beta.1+build.7" \
+  MOCK_LIPO_LOG="$MOCK_LIPO_LOG" MOCK_CODESIGN_LOG="$MOCK_CODESIGN_LOG" \
+    "$ROOT/packaging/macos/package-development-dmg.sh" "$APP_OUTPUT" "$1"
+}
+DMG="${ASSET%.zip}.dmg"
+if package_dmg 1.2.3 >/dev/null 2>&1 || FAIL_VERIFY=1 package_dmg 1.2.3-beta.1+build.7 >/dev/null 2>&1; then
+  echo "error: disk image packaging accepted a mismatch or failed verification" >&2
+  exit 1
+fi
+[[ ! -e "$DMG" && ! -e "$DMG.sha256" ]]
+package_dmg 1.2.3-beta.1+build.7 >/dev/null
+(cd "$APP_OUTPUT" && shasum -a 256 -c "$(basename "$DMG").sha256" "$(basename "$ASSET").sha256")
+echo "mock standalone disk image checks passed"
 
 # ── Published release assets are immutable ────────────────────────────────
 # Consumers (Bamboo, Homebrew, npm, plugin manifests) pin asset bytes by

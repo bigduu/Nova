@@ -328,6 +328,7 @@ python3 scripts/package-live-local.py --model-only minilm-zh-en-v1.zip
 
 | 平台 | 安装来源 |
 | --- | --- |
+| macOS 14+（独立桌面应用） | [Nova.app 开发预览版](#novaapp-开发预览版)，支持 Apple 芯片与 Intel |
 | macOS 14+（Homebrew） | `brew install bigduu/tap/nova` |
 | macOS 14+（手动） | 从 [Releases](https://github.com/bigduu/Nova/releases/latest) 下载 `nova-v<version>-universal-apple-darwin.tar.gz` |
 | Windows x86_64 | `nova-v<version>-x86_64-pc-windows-msvc.zip` |
@@ -750,36 +751,27 @@ cargo run -- --http --addr 127.0.0.1:8080
 
 ## Nova.app 开发预览版
 
-从包含应用打包流程的版本切出的 release 还会附带：
-
-`nova-v<version>-universal-apple-darwin-development-app.zip`
-
-压缩包里是一个 universal 的 `Nova.app`，它在没有 Dock 图标的情况下运行 Nova 的按用户应用
-服务。这样屏幕录制和辅助功能权限归属于 Nova 自己的应用身份，而不是让 MCP 宿主（例如 Bodhi）
-成为权限主体。安装并启动：
-
-```sh
-shasum -a 256 -c nova-v*-universal-apple-darwin-development-app.zip.sha256
-unzip nova-v*-universal-apple-darwin-development-app.zip
-ditto Nova.app /Applications/Nova.app
-open -gj -b com.zenith.nova
-```
-
-请独立于 Bodhi 和插件下载的 CLI 安装这个应用。把它放在 `/Applications/Nova.app`（或
-`~/Applications/Nova.app`），不要放进 Bodhi.app 或插件目录。插件仍会下载 CLI 压缩包，在 macOS
-上只把它当作连接器使用；安装或更新插件不会安装或更新 Nova.app。CLI 和应用请使用同一个当前
-版本构建。
-
-按上文[在 MCP 客户端中使用](#在-mcp-客户端中使用)的说明，用 `nova mcp` 配置 stdio MCP 客户端。
-如果当前代码还没有发布应用压缩包，请分别构建两个 macOS 架构，合并成 universal 二进制，再用
-[`package-development-app.sh`](packaging/macos/package-development-app.sh) 组装应用；该脚本
-需要 universal 二进制和对应的 Cargo 版本号作为参数。
+Nova.app 在 macOS 菜单栏独立运行，内置配套的 MCP 可执行文件。无需安装 Bamboo、Bodhi、Homebrew 或单独的命令行工具。
 
 > [!WARNING]
-> 这个应用压缩包**仅供开发使用**。它是 ad-hoc 签名，没有 Developer ID 签名，没有公证，也没有
-> staple。Gatekeeper 可能会拦截它；换成签名不同的构建后，可能需要重新授予 TCC 权限。
-> 现有的 universal CLI `.tar.gz` 仍然是 Homebrew 和 Bamboo 使用的受支持制品；应用 `.zip`
-> 不会取代它。
+> DMG 和 ZIP 内的应用相同，**仅供开发使用**。应用使用 ad-hoc 签名，未使用 Developer ID 签名，未经 Apple 公证或装订公证票据。Gatekeeper 可能会拦截，更新后可能需要重新授权。
+
+1. 在 [Releases](https://github.com/bigduu/Nova/releases/latest) 下载
+   `nova-v<version>-universal-apple-darwin-development-app.dmg` 和对应的 `.sha256` 文件。
+   如果该版本只提供开发版应用 ZIP，请下载 ZIP 和对应的校验文件。
+2. 用 `shasum -a 256 -c <文件名>.sha256` 核对下载文件。打开磁盘映像或解压 ZIP，
+   将 Nova.app 拖入「应用程序」。如果已使用 `~/Applications/Nova.app`，请在原位置保留一份即可。
+   替换前先退出旧版，复制后推出磁盘映像。
+3. 打开已安装的 Nova.app，在屏幕顶部菜单栏找到 **Nova**。选择「模型与连接」配置模型，
+   或选择 **Show / Hide Nova Live** 打开浮窗。按需为 Nova 授予辅助功能和屏幕录制权限。
+4. 如需连接 MCP 客户端，命令填写 `/Applications/Nova.app/Contents/MacOS/nova`，
+   参数填写 `["mcp"]`。如果装在用户目录下，请填写对应的绝对路径。
+
+`nova app install` 继续使用 ZIP。Homebrew 和 Bamboo 插件使用 universal CLI 的 `.tar.gz`，
+更新命令行工具不会更新应用。使用单独的连接程序时，请让它与 Nova.app 保持同一版本。
+
+从本地 universal 二进制打包时，先运行 `packaging/macos/package-development-app.sh ./nova <version> app-dist`，
+再运行 `packaging/macos/package-development-dmg.sh app-dist <version>`。
 
 ## 权限与代码签名（macOS）
 
