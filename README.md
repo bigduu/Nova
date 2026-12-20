@@ -1,5 +1,7 @@
 # Nova
 
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/nova/)
+
 [English](README.md) · [简体中文](README.zh-CN.md)
 
 **Control macOS, Windows and Linux desktops through MCP.** Nova provides
