@@ -56,6 +56,21 @@ class CliTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'trusted publisher'):
                 cli.prepare(self.version, 'publish', 'a' * 40)
 
+    def test_retry_checks_latest_without_republishing(self):
+        info = {'versions': {'0.3.6': {}, '0.3.10': {}}, 'dist-tags': {}}
+        with patch.object(cli, 'release_files', return_value=self.files), \
+                patch.object(cli, 'registry', return_value=info), \
+                patch.object(cli, 'pack', return_value=b'tarball'), \
+                patch.object(cli, 'published', return_value=True), \
+                patch.object(Path, 'write_bytes'), patch.dict(os.environ, {}, clear=True):
+            for latest in ['', '0.3.5', 'invalid', '0.3.11']:
+                info['dist-tags']['latest'] = latest
+                with self.assertRaisesRegex(ValueError, 'latest'):
+                    cli.prepare('0.3.6', 'publish', 'a' * 40)
+            for latest in ['0.3.6', '0.3.10']:
+                info['dist-tags']['latest'] = latest
+                cli.prepare('0.3.6', 'publish', 'a' * 40)
+
     def test_workflow_authority(self):
         release = (WORKFLOWS / 'release.yml').read_text()
         source = (WORKFLOWS / 'publish-cli-npm.yml').read_text()

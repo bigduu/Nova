@@ -109,6 +109,12 @@ def prepare(version, operation, commit):
     if info is None and operation == 'publish':
         raise ValueError('Create @bigduu/nova and configure its npm trusted publisher first')
     missing = not published(info, version, files)
+    if operation == 'publish' and not missing:
+        latest = info.get('dist-tags', {}).get('latest', '')
+        if (not STABLE.fullmatch(latest) or latest not in info['versions']
+                or tuple(map(int, latest.split('.'))) < tuple(map(int, version.split('.')))):
+            raise ValueError(f'{NAME}@{version} exists but latest={latest!r} is missing or stale. '
+                             'Check registry propagation and dist-tags before retrying.')
     digest = hashlib.sha256(data).hexdigest()
     Path('cli.tgz').write_bytes(data)
     print(f'{NAME}@{version} sha256 {digest}, missing={missing}')

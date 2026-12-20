@@ -1356,7 +1356,7 @@ add a [GitHub Actions trusted publisher](https://docs.npmjs.com/trusted-publishe
 for `bigduu/Nova`, workflow filename `publish-cli-npm.yml`, environment `npm-cli`.
 Allow direct `npm publish`. Keep account 2FA enabled. No npm token is needed in
 GitHub. The package must already exist. For a new package, a maintainer can
-first run `verify` for a previous stable release, download the verified
+first run `verify` for a previous stable release (e.g. `0.3.5`), download the verified
 `cli.tgz` artifact, check its logged SHA-256, then publish it interactively
 with `npm publish ./cli.tgz --access public --ignore-scripts --tag bootstrap`.
 Register the publisher and publish the newer stable version within two days.
@@ -1369,8 +1369,11 @@ its full tag commit and `operation=verify`. To publish, change the operation to
 version=0.3.6
 gh workflow run publish-cli-npm.yml --repo bigduu/Nova --ref master \
   -f version="$version" -f release_commit="$(git rev-parse "v$version^{commit}")" -f operation=verify
-npm view @bigduu/nova dist-tags.latest
 ```
+
+The command queues verification only. After a successful `publish` run, check
+`npm view @bigduu/nova dist-tags.latest`. A retry for an existing version fails
+if `latest` is missing or behind. Check registry propagation before retrying.
 
 Run the hermetic release checks before tagging:
 

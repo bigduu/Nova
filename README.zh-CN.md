@@ -1041,7 +1041,7 @@ Bodhi 使用的 `@bigduu/nova-plugin` 继续由 `publish-plugin-npm.yml` 和 `np
 [GitHub Actions Trusted Publisher](https://docs.npmjs.com/trusted-publishers/)，
 仓库填 `bigduu/Nova`，工作流文件名填 `publish-cli-npm.yml`，环境填 `npm-cli`，
 授权直接执行 `npm publish`。保留账号二次验证，GitHub 无需配置 npm 令牌。
-npm 要求包已经存在。首次建包时，维护者可以针对上一个正式版本运行 `verify`，
+npm 要求包已经存在。首次建包时，维护者可以针对上一个正式版本（如 `0.3.5`）运行 `verify`，
 下载产物中的 `cli.tgz` 并核对日志里的 SHA-256，再执行
 `npm publish ./cli.tgz --access public --ignore-scripts --tag bootstrap` 完成本人验证。
 绑定后须在两天内通过工作流成功发布更新的正式版本。
@@ -1053,8 +1053,11 @@ npm 要求包已经存在。首次建包时，维护者可以针对上一个正�
 version=0.3.6
 gh workflow run publish-cli-npm.yml --repo bigduu/Nova --ref master \
   -f version="$version" -f release_commit="$(git rev-parse "v$version^{commit}")" -f operation=verify
-npm view @bigduu/nova dist-tags.latest
 ```
+
+以上命令只提交验证任务。等待 `publish` 任务成功后，用
+`npm view @bigduu/nova dist-tags.latest` 检查默认版本。
+重试发布已有版本时，如果 `latest` 缺失或落后，任务会报错。请先检查 npm 是否已同步。
 
 打 tag 之前先运行无副作用的发布检查：
 
