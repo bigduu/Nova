@@ -88,7 +88,7 @@ impl X11 {
         {
             // Common 24/32-bit little-endian XRGB visual.
             let mut image = RgbImage::new(w, h);
-            for (dst, src) in image.pixels_mut().zip(data.data().chunks_exact(4)) {
+            for (dst, src) in image.pixels_mut().zip(data.data().as_chunks::<4>().0) {
                 *dst = Rgb([src[2], src[1], src[0]]);
             }
             image
