@@ -28,6 +28,9 @@ jobs:
       - name: Test CLI platform archives
         run: npm test --prefix npm
 
+      - name: Test standalone CLI Trusted Publishing
+        run: python3 scripts/test_cli_npm.py
+
       - name: Test signed plugin packaging and npm publication guards
         run: python3 scripts/test_plugin_npm.py
 
