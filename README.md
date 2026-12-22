@@ -1,53 +1,72 @@
 # Nova
 
-[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/nova/)
+[Install](#install) · [Quick start](#quick-start) · [MCP setup](#use-it-from-an-mcp-client) · [Releases](https://github.com/bigduu/Nova/releases/latest) · [简体中文](README.zh-CN.md)
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+Nova gives AI agents access to the apps on your desktop. Ask **Nova Live** to find a button, confirm the click, and check the result. Or connect an existing agent over **MCP** to inspect windows, read text, and operate controls.
 
-**Control macOS, Windows and Linux desktops through MCP.** Nova provides
-screenshots, OCR, input, clipboard access, window management and accessibility
-actions. The Linux desktop edition supports X11 and Wayland.
+![Illustration of Nova Live locating Start in a demo window, waiting for confirmation and checking the Ready status.](docs/demos/live-preview-en.svg)
 
-[Releases](https://github.com/bigduu/Nova/releases/latest) · Part of [Bodhi](https://github.com/bigduu/Zenith) · [Bodhi desktop app](https://github.com/bigduu/Bodhi-AI/releases/latest) · [MIT](LICENSE)
+*Illustration of a local task with an explicit status check. Nova Live waits for confirmation before clicking.*
 
-- **Your real desktop, not a VM:** macOS 14+ (Apple Silicon and Intel),
-  Windows x64/ARM64 and Linux (X11 and Wayland).
-- **Reads before it clicks:** Accessibility/UIA controls, Apple Vision or
-  Windows OCR, and per-window screenshots with zoom. Clicks are given in the
-  screenshot's pixel space and mapped back to the screen.
-- **Types any text:** full Unicode keyboard input, including Chinese, Japanese,
-  Korean and emoji.
-- **Accessibility-first control (v0.3.0):** AX-first `ax_read` / `ax_activate`
-  that reject stale snapshots, a 64-step `batch_actions` limit with structured
-  failure reports, the Nova.app permission owner (development preview) and an
-  optional Chrome DevTools sidecar. [Latest release](https://github.com/bigduu/Nova/releases/latest).
+## Install
 
-<p align="center"><img src="docs/demos/browser-checklist.gif" alt="Nova uses real browser MCP actions to check two demo items and prepare a review." width="720"></p>
+With Node.js 18+ on macOS 14+ (Apple Silicon or Intel), Windows or Linux (x64 or ARM64), install the CLI. Linux also needs [desktop packages for X11 or Wayland](#linux-desktop).
 
-[Static image](docs/demos/browser-checklist.png) · [Recording script](docs/demos/record-browser.mjs) · [MCP evidence](docs/demos/browser-evidence.json)
+```sh
+npm install --global @bigduu/nova@latest
+nova --version
+```
 
-This recording shows Nova's **browser tool path** (fixture page and real MCP
-navigation/click calls). It was captured on Linux, so it does not show native
-macOS/Windows desktop control or model reasoning. The reproduction notes explain
-the `--npx` adapter and isolated browser.
-
+On macOS you can also run `brew install bigduu/tap/nova`. Desktop actions affect your current session. Close sensitive windows and review the permissions your host requests.
 
 ## Quick start
 
-After [installing Nova 0.3.8](#install), run `nova live` to open the floating
-orb. Click it, type a task and press Enter. Run `nova settings` to open the
-model center and choose a model or configure a connection.
-
-Passing a task to `nova live` previews it in the terminal. The first command
-below shows the proposed action without launching Chrome. To proceed, run
-`nova live --execute "Open Chrome"` and confirm in the terminal. In the window
-example, replace `Demo` and `Save` with a visible window title and button label.
+**Preview a task in the terminal.** This example uses local matching. Nova proposes opening Chrome and exits without launching the browser.
 
 ```sh
 nova live "Open Chrome"
-nova live --search --engine bing "Rust programming language"
-nova live --window "Demo" --local-only "Click Save"
 ```
+
+To launch it, run `nova live --execute "Open Chrome"` and confirm in the terminal. For the floating assistant, run `nova settings` to choose a model, then `nova live` to open the orb.
+
+**Try the illustrated task.** Use a test window with a unique button name. Replace `Demo`, `Start` and `Ready` with its title, button and expected status. Preview first. Add `--execute` only when ready to approve the action.
+
+```sh
+nova live --window "Demo" --local-only --expect "Ready" "Click Start"
+```
+
+`--local-only` keeps the task on your machine. With a model, even previews may send button labels or a window image to the configured provider.
+
+## Use it from an MCP client
+
+For Cursor or Claude Desktop, add this entry to the client's MCP configuration. Connect only trusted clients. Direct MCP calls follow the client's approval policy.
+
+```json
+{
+  "mcpServers": {
+    "nova": { "command": "npx", "args": ["-y", "@bigduu/nova"] }
+  }
+}
+```
+
+Try a read-only request first.
+
+> Use Nova to list the buttons in my Demo window. Don't click or type anything.
+
+Prefer `ax_read` to find a control and `ax_activate` to act on it. A control snapshot is single-use. Read again after every activation attempt or window change. Use OCR or a screenshot when accessibility data is insufficient.
+
+## Browser demonstration
+
+![Nova checks three release items, creates a summary and reads back the final status.](docs/demos/browser-checklist-en.gif)
+
+Nova 0.3.7 used Chrome DevTools MCP 1.8.0 to navigate, click and verify the result in an isolated Chromium window. The [local demo page](docs/demos/fixture.html) uses sample release data, including the test results.
+
+[Still image](docs/demos/browser-checklist-en.png) · [Recording script](docs/demos/record-browser.mjs) · [MCP log](docs/demos/browser-evidence.json)
+
+## Reference
+
+<details>
+<summary>Models, the floating assistant and Nova Agent</summary>
 
 ## Model center
 
@@ -197,6 +216,11 @@ Check the target before retrying. Calendar and weather data depend on an
 authorized tool or accessible desktop content. Use the matching Bamboo source
 build for direct loopback MCP execution. An older host may list a tool and
 return HTTP 404 on execution.
+
+</details>
+
+<details>
+<summary>Live commands, local matching and status checks</summary>
 
 ## Nova Live in the terminal
 
@@ -433,7 +457,10 @@ button and request count, then reports median latency and the fraction
 under two seconds from process start to preview exit. Timing excludes
 confirmation, input and status verification. Set `BAMBOO_PORT` for a custom port.
 
-## Install
+</details>
+
+<details>
+<summary>Installation by platform, Linux dependencies and release history</summary>
 
 | Platform | Install source |
 | --- | --- |
@@ -517,8 +544,7 @@ An MCP client that cannot answer an install prompt should call `npx` with `-y`:
 }
 ```
 
-The launcher checks the release archive's `.sha256` before writing `nova` or
-`nova.exe`. The macOS binary is ad-hoc signed, not notarized. Windows binaries
+The macOS binary is ad-hoc signed, not notarized. Windows binaries
 are not Authenticode-signed, so SmartScreen may warn on first run.
 
 **Manual download:** download the matching `.sha256` file from the same release
@@ -582,7 +608,10 @@ unrelated project. The npm package is `@bigduu/nova` (see above).
 
 Nova.app remains a **development preview** (ad-hoc signed, not notarized). Menu-bar status and virtual cursor are labelled **Preview** pending live-device acceptance ([#34](https://github.com/bigduu/Nova/issues/34), [#70](https://github.com/bigduu/Nova/issues/70)).
 
-## Use it from an MCP client
+</details>
+
+<details>
+<summary>Codex, Claude Code, desktop permissions and browser tools</summary>
 
 These snippets use **direct stdio** (no arguments). They work with the v0.3.0
 release and with a `master` build. Replace the path with your own `which nova`
@@ -879,6 +908,11 @@ Write diagnostics retain character/UTF-8 byte counts and native operation
 details without echoing the value. Explicit reads such as `read_clipboard`
 and `ax_read` still return the requested content.
 
+</details>
+
+<details>
+<summary>System requirements, MCP tools and startup flags</summary>
+
 ## Requirements
 
 - **Linux** See [Linux desktop](#linux-desktop).
@@ -951,6 +985,11 @@ cargo run -- --http --addr 127.0.0.1:8080
 > The Swift runtime that ScreenCaptureKit links is located via an `LC_RPATH`
 > baked in by `build.rs`, so no `DYLD_*` environment variable is needed for
 > `cargo run`/`cargo test` or the standalone binary.
+
+</details>
+
+<details>
+<summary>Nova.app, macOS permissions and code signing</summary>
 
 ## Nova.app development preview
 
@@ -1219,6 +1258,11 @@ the host keeping a stable signing identity.
 > wedge while a stream-holding client survives — it just reconnects and re-wedges
 > the fresh replayd.
 
+</details>
+
+<details>
+<summary>Coordinates, testing and releases</summary>
+
 ## Coordinate grounding
 
 *The virtual cursor below is part of the Nova.app **Preview** in v0.3.0; real-desktop acceptance is tracked in [#70](https://github.com/bigduu/Nova/issues/70).* In macOS **Nova.app**, coordinate-backed mouse movement, clicks and scrolls
@@ -1416,6 +1460,10 @@ upload. The Nova.app asset must remain labeled
 
 Do not describe the ad-hoc-signed app preview as a production-ready macOS app.
 
+</details>
+
 ## License
 
-[MIT](LICENSE) © bigduu
+[MIT](LICENSE) © bigduu · [Bodhi](https://github.com/bigduu/Bodhi-AI) · [Zenith](https://github.com/bigduu/Zenith)
+
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/nova/)
