@@ -1,1 +1,84 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><title>Nova demo · release checklist</title><style>body{margin:0;background:#101a29;color:#edf5ff;font:22px system-ui}main{max-width:840px;margin:48px auto}small{color:#79dcc9;font-size:17px;letter-spacing:2px}h1{font-size:42px;margin:15px 0}p{color:#adc0d7;line-height:1.5}.card{background:#1c2b40;border:1px solid #39516f;border-radius:18px;padding:24px;margin-top:24px}label{display:block;padding:16px;background:#24374e;border-radius:10px;margin:12px 0}input{width:23px;height:23px;vertical-align:middle;margin-right:14px;accent-color:#79dcc9}button{background:#79dcc9;color:#102b2a;font:bold 21px system-ui;border:0;border-radius:9px;padding:15px 24px;margin-top:16px}#status{color:#79dcc9;font-weight:bold}footer{font-size:16px;color:#adc0d7;margin-top:24px}</style><main><small>NOVA / BROWSER MCP · SOURCE CHECKOUT</small><h1>Turn a checklist into a finished task.</h1><p>A local demonstration page. Nova's Chrome DevTools MCP launcher connects tools to the browser.</p><section class="card"><h2>Documentation release</h2><label><input type="checkbox" id="links">Verify README links</label><label><input type="checkbox" id="demo">Review recorded demo</label><button onclick="document.querySelector('#status').textContent=document.querySelectorAll('input:checked').length===2?'Ready for review — 2 of 2 checks complete.':'Complete both checks first.'">Prepare review</button><p id="status" role="status">Waiting for checklist completion.</p></section><footer>Dedicated fixture data · real MCP browser actions · Linux Chromium</footer></main></html>
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Release review · Nova demo</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#101b2e; color:#f5faff; font:20px system-ui }
+  main { margin:0 auto; padding:32px 40px; max-width:960px }
+  header, section, footer, label { display:flex; align-items:center; justify-content:space-between }
+  header { font-size:17px; color:#b8c8dc }
+  header strong { color:#75e7cf; letter-spacing:1px }
+  h1 { font-size:36px; font-weight:650; margin:19px 0 22px }
+  section { gap:18px; align-items:stretch }
+  article { flex:1; padding:24px; border:1px solid #364961; background:#1b2b43; border-radius:16px }
+  h2 { font-size:22px; margin:0 0 20px }
+  label { padding:15px; background:#273b56; border-radius:9px; justify-content:start; gap:12px; margin-top:10px }
+  input { width:22px; height:22px; margin:0; accent-color:#75e7cf }
+  label:has(:checked) { color:#86efd3; background:#133f42 }
+  button { font:600 20px system-ui; color:#102b2a; background:#75e7cf; border:none; padding:14px 22px; border-radius:9px }
+  label:hover, button:hover { outline:2px solid #75e7cf }
+  button:disabled { background:#2a405a; color:#b7c8da }
+  p { margin:19px 0 0; color:#c6d7ea; line-height:1.55 }
+  #progress { background:#334965; width:100%; height:11px; border-radius:6px; overflow:hidden }
+  #bar { background:#75e7cf; width:0; height:100%; transition:width .3s }
+  footer { margin-top:23px; gap:20px; color:#c6d7ea; font-size:18px }
+  #status { flex:1 }
+  .done { color:#75e7cf; font-weight:600 }
+</style>
+<main>
+  <header><strong>NOVA &nbsp; / &nbsp; BROWSER MCP</strong><span id="demo"></span></header>
+  <h1 id="task"></h1>
+  <section>
+    <article>
+      <h2 id="title"></h2>
+      <label><input type="checkbox"><span></span></label>
+      <label><input type="checkbox"><span></span></label>
+      <label><input type="checkbox"><span></span></label>
+    </article>
+    <article>
+      <h2 id="count"></h2>
+      <div id="progress"><div id="bar"></div></div>
+      <p id="note"></p>
+    </article>
+  </section>
+  <footer><div role="status" id="status"></div><button disabled></button></footer>
+</main>
+<script>
+  const zh = new URLSearchParams(location.search).get('lang') === 'zh';
+  if (zh) document.documentElement.lang = 'zh-CN';
+  const t = (en, cn) => zh ? cn : en;
+  const $ = (selector) => document.querySelector(selector);
+  const items = [
+    t('Tests passed', '测试通过'),
+    t('Guide updated', '指南已更新'),
+    t('Rollback documented', '回滚步骤已记录')
+  ];
+  $('#demo').textContent = t('Local demo page','本地演示页');
+  $('#task').textContent = t('Prepare release 42 for review','准备第 42 版的审核材料');
+  $('#title').textContent = t('Release checklist','发布检查清单');
+  $('button').textContent = t('Create summary','生成摘要');
+  const controls = Array.from(document.querySelectorAll('input'));
+  controls.forEach((c,i) => {
+    c.nextElementSibling.textContent = items[i];
+    c.addEventListener('change', render);
+  });
+  function render() {
+    const n = controls.filter(c => c.checked).length;
+    $('#count').textContent = t(`${n} of 3 complete`, `已完成 ${n} / 3 项`);
+    $('#bar').style.width = (n * 100 / 3) + '%';
+    $('#note').textContent = t('Confirm each item from the demo brief. Then create a review summary.', '按演示任务逐项确认，再生成一份审核摘要。');
+    $('#status').textContent = n === 3 ? t('All checks complete.','全部检查项已确认。') : t('Waiting for confirmation…','等待逐项确认…');
+    $('button').disabled = n !== 3;
+  }
+  $('button').onclick = () => {
+    $('#count').textContent = t('Release 42','第 42 版');
+    $('#note').textContent = t('Tests passed. The guide includes the latest changes and rollback steps.', '测试通过，指南和回滚步骤已更新。');
+    $('#status').textContent = t('Ready for review · 3 checks complete', '可以提交审核 · 已完成 3 项检查');
+    $('#status').classList.add('done');
+    $('button').disabled = true;
+    controls.forEach(c => c.disabled = true);
+  };
+  render();
+</script>
+</html>

@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" width="960" height="364" viewBox="0 0 960 364">
+<title id="title">Nova Live · 本地窗口操作</title>
+<desc id="desc">流程示意。Nova 找到开始按钮，等你确认后点击，再核对就绪状态。</desc>
+<style>
+  text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 22px; font-weight: 550; fill: #f5faff }
+  .small { font-size: 18px; font-weight: 500; fill: #a8b9ce }
+  .lead { font-size: 27px; font-weight: 650 }
+  .mono { font-family: "SFMono-Regular", Consolas, monospace; font-size: 19px }
+  .accent { fill: #75e7cf }
+  .on { fill: #09221e }
+  .final { opacity: 1 }
+  .early, .cue { opacity: 0 }
+  @media (prefers-reduced-motion: no-preference) {
+    .start { animation: start 7.5s ease-in-out infinite }
+    .middle { animation: middle 7.5s ease-in-out infinite }
+    .final { animation: final 7.5s ease-in-out infinite }
+    .early { animation: early 7.5s ease-in-out infinite }
+    .cue { animation: cue 7.5s ease-in-out infinite }
+    .trace { stroke-dasharray: 560; animation: trace 7.5s linear infinite }
+    @keyframes start { 0%,96%,100% { opacity: .45 } 5%,90% { opacity: 1 } }
+    @keyframes middle { 0%,29%,96%,100% { opacity: .30 } 34%,90% { opacity: 1 } }
+    @keyframes final { 0%,61%,96%,100% { opacity: 0 } 66%,90% { opacity: 1 } }
+    @keyframes early { 0%,60%,100% { opacity: 1 } 63%,94% { opacity: 0 } }
+    @keyframes cue { 0%,30%,62%,100% { opacity: 0 } 35%,57% { opacity: 1 } }
+    @keyframes trace { 0% { stroke-dashoffset: 560 } 67%,90% { stroke-dashoffset: 0 } 100% { stroke-dashoffset: -560 } }
+  }
+</style>
+<rect width="960" height="364" rx="22" fill="#101b2e"/>
+<g transform="translate(34 39)">
+  <path d="M0 0L20 -9L40 0L20 9Z M0 11L20 20L40 11" fill="none" stroke="#75e7cf" stroke-width="3" stroke-linejoin="round"/>
+  <text class="lead" x="56" y="15">Nova Live</text>
+  <text class="small" x="891" y="14" text-anchor="end">本地窗口操作   /   流程示意</text>
+</g>
+<rect x="34" y="86" width="406" height="244" rx="14" fill="#1b2b43" stroke="#384c69"/>
+<g fill="#68819f"><circle cx="58" cy="109" r="5"/><circle cx="76" cy="109" r="5"/><circle cx="94" cy="109" r="5"/></g>
+<text x="237" y="116" text-anchor="middle" class="small">演示</text>
+<path d="M34 132H440" stroke="#384c69"/>
+<g text-anchor="middle">
+  <text x="237" y="191" class="early">等待开始</text>
+  <text x="237" y="191" class="final accent lead">已就绪</text>
+  <rect x="143" y="221" width="188" height="60" rx="12" fill="#75e7cf"/>
+  <text x="237" y="259" class="on">开始</text>
+</g>
+<g class="start" fill="none" stroke="#75e7cf" stroke-width="2">
+  <rect x="135" y="213" width="204" height="76" rx="17" stroke-dasharray="5 6"/>
+</g>
+<g class="cue">
+  <path d="M299 260L306 299L316 288L327 304L336 297L325 282L340 278Z" fill="#fff" stroke="#101b2e" stroke-width="2"/>
+</g>
+<path d="M495 117V275" stroke="#3c5069" stroke-width="3"/>
+<path class="trace" d="M495 117V275" stroke="#75e7cf" stroke-width="3" pathLength="560"/>
+<g class="start">
+  <circle cx="495" cy="117" r="19" fill="#75e7cf"/>
+  <text class="on" x="495" y="125" text-anchor="middle">1</text>
+  <text x="533" y="119">按名称查找按钮</text>
+  <text class="small" x="533" y="149">在「演示」窗口找到唯一匹配项</text>
+</g>
+<g class="middle">
+  <circle cx="495" cy="196" r="19" fill="#75e7cf"/>
+  <text class="on" x="495" y="204" text-anchor="middle">2</text>
+  <text x="533" y="198">确认本次点击</text>
+  <text class="small" x="533" y="228">在终端输入 yes</text>
+</g>
+<g class="final">
+  <circle cx="495" cy="275" r="19" fill="#75e7cf"/>
+  <path d="M486 275l6 6 12 -13" fill="none" stroke="#09221e" stroke-width="3"/>
+  <text class="accent" x="533" y="277">核对操作结果</text>
+  <text class="small" x="533" y="307">窗口已显示「已就绪」</text>
+</g>
+</svg>

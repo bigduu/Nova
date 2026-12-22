@@ -1,41 +1,72 @@
 # Nova
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+[安装](#安装) · [快速开始](#快速开始) · [接入 MCP](#在-mcp-客户端中使用) · [下载](https://github.com/bigduu/Nova/releases/latest) · [English](README.md)
 
-**让 MCP Agent 操作 macOS、Windows 或 Linux 桌面。** Nova 提供截图、OCR、键鼠输入、剪贴板、窗口管理和无障碍控件操作。Linux 桌面版支持 X11 和 Wayland。
+Nova 让 AI 助手操作你电脑上的应用。用 **Nova Live** 找到指定按钮，确认点击后再核对结果。也可以通过 **MCP** 接入已有的助手，让它查看窗口、识别文字、操作控件。
 
-[下载](https://github.com/bigduu/Nova/releases/latest) · [Bodhi](https://github.com/bigduu/Zenith) 组件之一 · [Bodhi 桌面版](https://github.com/bigduu/Bodhi-AI/releases/latest) · [MIT 开源](LICENSE)
+![流程示意。Nova Live 在演示窗口找到开始按钮，等待用户确认后点击，核对窗口是否显示已就绪。](docs/demos/live-preview-zh.svg)
 
-- **操作你正在用的真实桌面，不是虚拟机**：支持 macOS 14+（Apple Silicon 和 Intel）、Windows x64/ARM64 和 Linux（X11 和 Wayland）。
-- **先看清再点击**：读取 Accessibility/UIA 控件，使用 Apple Vision 或 Windows OCR
-  识别文字，支持单窗口截图和局部放大。点击坐标按截图的像素空间给出，再映射回屏幕。
-- **什么文字都能输入**：键盘输入支持完整 Unicode，包括中文、日文、韩文和 emoji。
-- **优先走无障碍语义的控制（v0.3.0）：** AX 优先的 `ax_read` / `ax_activate`
-  （会拒绝过期快照）、上限 64 步并返回结构化失败信息的 `batch_actions`、负责权限的
-  Nova.app（开发预览版），以及可选的 Chrome DevTools 旁路服务。[最新发布版](https://github.com/bigduu/Nova/releases/latest)。
+*本地任务示意。这里指定了要核对的状态，Nova Live 会等你确认后再点击。*
 
-<p align="center"><img src="docs/demos/browser-checklist.gif" alt="Nova 通过真实的浏览器 MCP 操作勾选两个演示条目并准备审阅。" width="720"></p>
+## 安装
 
-[静态图片](docs/demos/browser-checklist.png) · [录制脚本](docs/demos/record-browser.mjs) · [MCP 记录](docs/demos/browser-evidence.json)
+使用 Node.js 18 及以上版本安装命令行工具。支持 macOS 14 及以上版本（Apple Silicon 或 Intel）、Windows 和 Linux（x64 或 ARM64）。Linux 还需要安装 [X11 或 Wayland 桌面依赖](#linux-桌面版)。
 
-这段录屏展示的是 Nova 的**浏览器工具路径**（专用演示页面，导航和点击都是
-真实的 MCP 调用）。它在 Linux 上录制，因此不代表 macOS/Windows 原生桌面操作，不包含模型
-推理，也不是发布版二进制。复现说明里解释了 `--npx` 适配器和隔离浏览器的用法。
+```sh
+npm install --global @bigduu/nova@latest
+nova --version
+```
+
+Mac 也可以用 `brew install bigduu/tap/nova` 安装。桌面操作会影响当前会话，请先关闭含有敏感信息的窗口，并核对宿主请求的权限。
 
 ## 快速开始
 
-[安装 Nova 0.3.8](#安装) 后，运行 `nova live` 打开悬浮球。单击小球，输入任务并按回车。
-运行 `nova settings` 打开模型中心，选择模型或配置连接。
-
-也可以把任务直接传给 `nova live`，在终端预览。下面的第一条命令不会启动 Chrome。
-如需启动，运行 `nova live --execute "打开 Chrome"` 并按终端提示确认。
-使用最后一条命令时，请将「演示」和「保存」替换为实际可见的窗口标题和按钮名称。
+**先在终端预览。** 下面的指令会在本地匹配，显示打开 Chrome 的计划后退出，浏览器不会启动。
 
 ```sh
 nova live "打开 Chrome"
-nova live --search --engine bing "Rust 编程语言"
-nova live --window "演示" --local-only "点击 保存"
 ```
+
+需要实际启动时，运行 `nova live --execute "打开 Chrome"` 并在终端确认。想用桌面悬浮球，可以运行 `nova settings` 选择模型，再运行 `nova live`。
+
+**试试图中的任务。** 选一个按钮名称唯一的测试窗口，把「演示」「开始」「已就绪」换成实际的窗口标题、按钮名称和预期状态。先预览，确认目标后再加上 `--execute` 并按提示批准。
+
+```sh
+nova live --window "演示" --local-only --expect "已就绪" "点击 开始"
+```
+
+`--local-only` 让任务留在本机。使用模型时，即使只预览，也可能向配置的模型服务发送按钮名称或窗口截图。
+
+## 在 MCP 客户端中使用
+
+在 Cursor 或 Claude Desktop 的 MCP 配置中添加下面的条目。只连接可信客户端。直接调用 MCP 工具时，审批方式由客户端决定。
+
+```json
+{
+  "mcpServers": {
+    "nova": { "command": "npx", "args": ["-y", "@bigduu/nova"] }
+  }
+}
+```
+
+先试一个只读任务。
+
+> 用 Nova 列出「演示」窗口中的按钮。不要点击或输入任何内容。
+
+优先用 `ax_read` 查找控件，再用 `ax_activate` 操作。每次尝试激活后，快照就会失效。再次操作前需要重新读取。无障碍信息不足时再考虑 OCR 或截图。
+
+## 浏览器操作实录
+
+![Nova 逐项确认三条发布检查项，生成摘要并读取最终状态。](docs/demos/browser-checklist-zh.gif)
+
+Nova 0.3.7 通过 Chrome DevTools MCP 1.8.0 在独立的 Chromium 窗口中操作[本地演示页](docs/demos/fixture.html)。录屏展示真实的导航、点击和状态核对。测试结果和发布内容均为示例数据。
+
+[静态图](docs/demos/browser-checklist-zh.png) · [录制脚本](docs/demos/record-browser.mjs) · [MCP 调用记录](docs/demos/browser-evidence.json)
+
+## 参考手册
+
+<details>
+<summary>模型中心、桌面浮窗和 Nova Agent</summary>
 
 ## 模型中心
 
@@ -155,6 +186,11 @@ nova agent --mcp-server calendar --execute "List tomorrow's meetings"
 默认最多调用 6 次。超时后操作可能还在进行，重试前请先检查目标状态。
 日程和天气取决于已授权的工具或可读的桌面内容。请配套使用支持本机 MCP 调用的
 Bamboo 源码版本，旧版本可能列得出工具，执行时返回 HTTP 404。
+
+</details>
+
+<details>
+<summary>Live 命令、本地匹配和结果核验</summary>
 
 ## 在终端使用 Nova Live
 
@@ -341,7 +377,10 @@ python3 scripts/package-live-local.py --model-only minilm-zh-en-v1.zip
 每次检查按钮和请求次数，统计从启动 Nova 到预览退出的中位耗时和两秒内完成的比例，
 不含人工确认、点击和结果核验。可用 `BAMBOO_PORT` 指定端口。
 
-## 安装
+</details>
+
+<details>
+<summary>各平台安装方式、Linux 依赖和版本记录</summary>
 
 | 平台 | 安装来源 |
 | --- | --- |
@@ -420,7 +459,7 @@ MCP 客户端如果不能回答安装提示，请给 `npx` 加上 `-y`：
 }
 ```
 
-启动器会先核对 release 压缩包的 `.sha256`，再写入 `nova` 或 `nova.exe`。macOS
+macOS
 二进制是 ad-hoc 签名，没有公证。Windows 二进制没有 Authenticode 签名，首次运行时
 SmartScreen 可能会提示。
 
@@ -464,7 +503,10 @@ macOS 上产物是 `target/release/nova`，Windows 上是 `target/release/nova.e
 
 Nova.app 仍是**开发预览版**（ad-hoc 签名，未公证）。菜单栏状态和虚拟光标标为**预览**，真机验收尚未完成（[#34](https://github.com/bigduu/Nova/issues/34)、[#70](https://github.com/bigduu/Nova/issues/70)）。
 
-## 在 MCP 客户端中使用
+</details>
+
+<details>
+<summary>Codex、Claude Code、桌面权限与浏览器工具</summary>
 
 下面的配置都使用**直连 stdio**（不带参数），v0.3.0 发布版和 `master` 构建都适用。把路径
 换成你自己 `which nova` 的输出、解压出的二进制或 `target/release/nova`。图形界面客户端不一定
@@ -709,6 +751,11 @@ TextPattern 的控件没有值的回退。
 里包含提交的文字。写入诊断只保留字符数/UTF-8 字节数和原生操作细节，不回显内容。显式读取，
 例如 `read_clipboard` 和 `ax_read`，仍会返回请求的内容。
 
+</details>
+
+<details>
+<summary>系统要求、MCP 工具和启动参数</summary>
+
 ## 系统要求
 
 - **Linux** 参见 [Linux 桌面版](#linux-桌面版)。
@@ -772,6 +819,11 @@ cargo run -- --http --addr 127.0.0.1:8080
 
 > ScreenCaptureKit 链接的 Swift 运行时通过 `build.rs` 写入的 `LC_RPATH` 定位，所以
 > `cargo run`/`cargo test` 和独立二进制都不需要设置 `DYLD_*` 环境变量。
+
+</details>
+
+<details>
+<summary>Nova.app、macOS 权限和代码签名</summary>
 
 ## Nova.app 开发预览版
 
@@ -930,6 +982,11 @@ cargo build --release
 > stderr）。手动处理方法是杀掉持有流的进程（`pkill -f -- --capture-daemon`），而不是 replayd：
 > 普通的 `killall replayd` 没有作用（replayd 会忽略 SIGTERM），而只要还有持有流的客户端存活，
 > 即使 `killall -9 replayd` 也治不好卡死，客户端会重新连接并让新的 replayd 再次卡住。
+
+</details>
+
+<details>
+<summary>坐标定位、测试和发布</summary>
 
 ## 坐标定位
 
@@ -1093,6 +1150,10 @@ scripts/test-release-workflow.sh
 
 不要把 ad-hoc 签名的应用预览版描述为可用于生产的 macOS 应用。
 
+</details>
+
 ## 许可证
 
-[MIT](LICENSE) © bigduu
+[MIT](LICENSE) © bigduu · [Bodhi](https://github.com/bigduu/Bodhi-AI) · [Zenith](https://github.com/bigduu/Zenith)
+
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/nova/)

@@ -1,49 +1,109 @@
-// Run from Nova's root. Requires NOVA_BIN, PLAYWRIGHT_MODULE and ffmpeg.
-// The adapter adds a dedicated recording-browser URL, preserving Nova's arguments.
+// From the Nova root: node docs/demos/record-browser.mjs
+// Uses nova chrome-devtools, Playwright with Chromium, and ffmpeg.
+// All page navigation and actions go through Nova. Playwright only hosts and captures.
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { readFile, writeFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
+import { readFile, writeFile, link, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const nova = process.env.NOVA_BIN || 'nova';
 const out = path.resolve('docs/demos');
+const server = createServer(async (_req,res) => {
+  res.setHeader('Content-Type','text/html; charset=utf-8');
+  res.end(await readFile(path.join(out,'fixture.html')));
+});
+await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
 const temp = await mkdtemp(path.join(tmpdir(),'nova-demo-'));
-const log=[];
 let browser, child;
-const server = createServer(async (_req,res)=>{res.setHeader('Content-Type','text/html');res.end(await readFile(path.join(out,'fixture.html')));});
-await new Promise(r=>server.listen(9751,'127.0.0.1',r));
+const evidence = {source:execFileSync(nova,['--version'],{encoding:'utf8'}).trim(),
+  launcher:'nova chrome-devtools --browser-url (dedicated Chromium, local fixture)',calls:[]};
 try {
- browser=await chromium.launch({headless:true,args:['--remote-debugging-port=9752']});
- const context=await browser.newContext({viewport:{width:1000,height:800},recordVideo:{dir:temp,size:{width:1000,height:800}}});
- const page=await context.newPage();const videoStart=Date.now();
- const adapter=path.join(temp,'npx-recording');
- await writeFile(adapter,'#!/bin/sh\nexec npx "$@" --browserUrl=http://127.0.0.1:9752\n',{mode:0o755});
- child=spawn(process.env.NOVA_BIN || 'nova',['chrome-devtools','--headless','--npx',adapter],{stdio:['pipe','pipe','pipe']});
- let next=0,buffer='';const pending=new Map();
- child.stdout.on('data',b=>{buffer+=b;let i;while((i=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,i);buffer=buffer.slice(i+1);if(!line)continue;const msg=JSON.parse(line);if(msg.id&&pending.has(msg.id)){pending.get(msg.id)(msg);pending.delete(msg.id);}}});
- child.stderr.on('data',b=>process.stderr.write(b));
- const rpc=(method,params)=>new Promise((resolve,reject)=>{const id=++next;const timer=setTimeout(()=>reject(new Error('MCP timeout: '+method)),60000);pending.set(id,m=>{clearTimeout(timer);if(m.error)reject(new Error(JSON.stringify(m.error)));else resolve(m.result);});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');});
- const call=async(name,args)=>{const result=await rpc('tools/call',{name,arguments:args});log.push({name,arguments:args,result});if(result.isError)throw new Error(JSON.stringify(result));return result;};
- await rpc('initialize',{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'nova-readme-demo',version:'1.0.0'}});
- child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
- const list=await rpc('tools/list',{});await writeFile(path.join(temp,'tools.json'),JSON.stringify(list,null,2));
- const pages=await call('list_pages',{});console.log(JSON.stringify(pages));
- // Browser has only the fresh recording page; page ID is supplied by real MCP output.
- const pageText=pages.content.filter(c=>c.type==='text').map(c=>c.text).join('\n');
- const pageId=Number(pageText.match(/(?:^|\n)(\d+):/)?.[1]);
- if(!Number.isFinite(pageId))throw new Error('Could not identify recording page: '+pageText);
- await call('navigate_page',{pageId,type:'url',url:'http://127.0.0.1:9751'});
- console.log('TRIM_SECONDS='+((Date.now()-videoStart)/1000));
- await page.waitForTimeout(3000);
- let snapshot=await call('take_snapshot',{pageId});
- const click=async(label)=>{const text=snapshot.content.filter(c=>c.type==='text').map(c=>c.text).join('\n');const row=text.split('\n').find(l=>l.includes('"'+label+'"'));const uid=row?.match(/uid=([^\s]+)/)?.[1];if(!uid)throw new Error('Missing '+label);await call('click',{pageId,uid});await page.waitForTimeout(2500);snapshot=await call('take_snapshot',{pageId});};
- await click('Verify README links');await click('Review recorded demo');await click('Prepare review');
- await page.getByRole('status').filter({hasText:'Ready for review — 2 of 2 checks complete.'}).waitFor();
- await page.screenshot({path:path.join(out,'browser-checklist.png')});
- await page.waitForTimeout(3000);
- const video=page.video();await context.close();await video.saveAs(path.join(temp,'browser.webm'));
- await writeFile(path.join(out,'browser-evidence.json'),JSON.stringify({source:'Nova current checkout; source-only, not release v0.2.1',adapter:'--npx runner appends browserUrl to dedicated Playwright browser; all interactions use MCP',calls:log},null,2)+'\n');
- console.log('VIDEO='+path.join(temp,'browser.webm'));
-} finally {child?.kill();await browser?.close();server.close();}
+  const reservation = createServer();
+  await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
+  const port = reservation.address().port;
+  await new Promise(resolve => reservation.close(resolve));
+  browser = await chromium.launch({headless:true,args:['--remote-debugging-port='+port]});
+  const page = await browser.newPage({viewport:{width:960,height:536}});
+  child = spawn(nova,['chrome-devtools','--browser-url','http://127.0.0.1:'+port],
+    {stdio:['pipe','pipe','inherit'],detached:process.platform !== 'win32'});
+  const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  let id = 0;
+  async function rpc(method, params) {
+    const timer = setTimeout(() => child.stdout.destroy(new Error('MCP timeout: '+method)),30000);
+    try {
+      child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method,params})+'\n');
+      for (;;) {
+        const line = await lines.next();
+        if (line.done) throw new Error('Server disconnected');
+        const message = JSON.parse(line.value);
+        if (message.id !== id) continue;
+        if (message.error) throw new Error(JSON.stringify(message.error));
+        return message.result;
+      }
+    } finally { clearTimeout(timer); }
+  }
+  async function call(name,args) {
+    const result = await rpc('tools/call',{name,arguments:args});
+    if (result.isError) throw new Error(JSON.stringify(result));
+    const text = result.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
+    evidence.calls.push({name,arguments:args,text});
+    return text;
+  }
+  const info = await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},
+    clientInfo:{name:'nova-readme-demo',version:'1.0.0'}});
+  evidence.server = info.serverInfo;
+  child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
+  const pages = await call('list_pages',{});
+  const pageId = Number(pages.match(/(?:^|\n)(\d+):/)?.[1]);
+  if (!Number.isFinite(pageId)) throw new Error('Missing recording page: '+pages);
+  for (const lang of ['en','zh']) {
+    let frames = 0;
+    const output = path.join(out,'browser-checklist-'+lang);
+    async function hold(ticks) {
+      const frame = path.join(temp,lang+frames+'.png');
+      await page.screenshot({path:frame});
+      for (let i=1; i<ticks; i++) await link(frame,path.join(temp,lang+(frames+i)+'.png'));
+      frames += ticks;
+    }
+    const url = 'http://127.0.0.1:'+server.address().port+'/?lang='+lang;
+    await call('navigate_page',{pageId,type:'url',url});
+    let snapshot = await call('take_snapshot',{pageId});
+    await hold(17);
+    const labels = lang === 'en'
+      ? ['Tests passed','Guide updated','Rollback documented','Create summary']
+      : ['测试通过','指南已更新','回滚步骤已记录','生成摘要'];
+    for (const label of labels) {
+      const row = snapshot.split('\n').find(line => /checkbox|button/.test(line) && line.includes('"'+label+'"'));
+      const uid = row?.match(/uid=([^\s]+)/)?.[1];
+      if (!uid) throw new Error('Missing '+label+': '+snapshot);
+      await call('hover',{pageId,uid});
+      await hold(5);
+      await call('click',{pageId,uid});
+      for (let i=0; i<4; i++) {await hold(1); await page.waitForTimeout(80);}
+      snapshot = await call('take_snapshot',{pageId});
+      await hold(8);
+    }
+    const status = lang === 'en' ? 'Ready for review · 3 checks complete' : '可以提交审核 · 已完成 3 项检查';
+    if (!snapshot.includes(status)) throw new Error('Final MCP snapshot: '+snapshot);
+    await page.getByRole('status').filter({hasText:status}).waitFor();
+    await page.screenshot({path:output+'.png'});
+    await hold(21);
+    execFileSync('ffmpeg',['-v','error','-y','-framerate','10','-i',path.join(temp,lang+'%d.png'),
+      '-filter_complex','[0:v]split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none',
+      '-loop','0',output+'.gif']);
+    console.log(lang,status);
+  }
+  await writeFile(path.join(out,'browser-evidence.json'),JSON.stringify(evidence,null,2)+'\n');
+} finally {
+  if (child?.pid && child.exitCode === null && !child.signalCode) {
+    if (process.platform === 'win32') child.kill();
+    else process.kill(-child.pid,'SIGTERM');
+  }
+  await browser?.close();
+  server.close();
+  await rm(temp,{recursive:true,force:true});
+}
