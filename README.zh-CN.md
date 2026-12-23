@@ -443,25 +443,7 @@ CLI 直接运行当前平台对应的程序，不需要安装脚本或二次下�
 在 Bamboo 中通过 Nova 卡片安装或更新即可。Bamboo 会验证签名并单独管理本机程序，终端的全局安装互不影响。
 旧版 Bamboo 可以保留已有安装，等宿主升级后再更新 Nova。macOS 托管 MCP 仍需单独安装 Nova.app。
 
-```sh
-npm install --global @bigduu/nova@latest
-nova --version
-nova live
-```
-
-MCP 客户端如果不能回答安装提示，请给 `npx` 加上 `-y`：
-
-```json
-{
-  "mcpServers": {
-    "nova": { "command": "npx", "args": ["-y", "@bigduu/nova"] }
-  }
-}
-```
-
-macOS
-二进制是 ad-hoc 签名，没有公证。Windows 二进制没有 Authenticode 签名，首次运行时
-SmartScreen 可能会提示。
+按[安装步骤](#安装)操作后运行 `nova live`。如果 MCP 客户端无法回答安装提示，请按 [MCP 配置示例](#在-mcp-客户端中使用)使用 `npx -y`。
 
 **手动下载：**从同一个 release 下载对应的 `.sha256` 文件，校验压缩包后再解压。macOS 上：
 
@@ -472,8 +454,7 @@ sudo install -m 0755 nova /usr/local/bin/nova
 ```
 
 Windows 上解压与本机架构对应的压缩包，直接运行 `nova.exe`，或把所在目录加入 `PATH`。
-Windows 二进制没有 Authenticode 签名，首次运行时 SmartScreen 可能会提示。macOS
-二进制是 ad-hoc 签名，没有公证。
+Windows 二进制没有 Authenticode 签名，首次运行时 SmartScreen 可能会提示。macOS 二进制是 ad-hoc 签名，没有公证。
 
 **从源码构建：**
 
