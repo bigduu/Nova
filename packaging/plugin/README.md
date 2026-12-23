@@ -150,7 +150,7 @@ existing canonical apps, validates the matching app and preserves quarantine
 unless `--local-sign` is selected. It neither launches the app nor requests TCC
 permissions or accesses a keychain. App upgrades
 and replacement remain separate from plugin updates. See the source README's
-[initial app setup](https://github.com/bigduu/Nova#initial-app-setup-and-explicit-local-signing-031-source) for JSON
+[initial app setup](https://github.com/bigduu/Nova#initial-app-setup-and-explicit-local-signing) for JSON
 states and the development-signing limitation.
 
 A URL install is verified against the bundle's checksum by default — grab the
