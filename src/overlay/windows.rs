@@ -40,6 +40,7 @@ fn voice_unavailable() -> String {
 thread_local! {
     static ACTION: Cell<usize> = const { Cell::new(0) };
     static EDITED: Cell<bool> = const { Cell::new(false) };
+    static SPINNER: Cell<Option<u8>> = const { Cell::new(None) };
     static FOLDED: Cell<bool> = const { Cell::new(true) };
     static DRAG: Cell<Option<(POINT,RECT)>> = const { Cell::new(None) };
     static LOGO: Cell<bool> = const { Cell::new(false) };
@@ -92,6 +93,15 @@ unsafe fn draw_orb(hwnd: HWND) {
             left + size * 41 / ARTBOARD,
             top + size * 20 / ARTBOARD,
         );
+        if let Some(frame) = SPINNER.get().filter(|_| !folded) {
+            let k = f64::from(size) / f64::from(ARTBOARD);
+            for (x, y, r) in super::activity::trail(frame) {
+                let x = left + (x * k).round() as i32;
+                let y = top + (y * k).round() as i32;
+                let r = ((r * k).round() as i32).max(1);
+                let _ = Ellipse(dc, x - r, y - r, x + r, y + r);
+            }
+        }
         SelectObject(dc, pen);
         SelectObject(dc, old);
         let _ = DeleteObject(star);
@@ -371,6 +381,13 @@ pub(super) fn run(ui: Ui) -> Result<()> {
         );
         let mut msg = MSG::default();
         let mut previous = None;
+        let mut animations = 1i32;
+        let _ = SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(std::ptr::addr_of_mut!(animations).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
         let mut voice: Option<voice::Session> = None;
         loop {
             let outcome = GetMessageW(&mut msg, None, 0, 0).0;
@@ -427,7 +444,7 @@ pub(super) fn run(ui: Ui) -> Result<()> {
                 break;
             }
             let changed = EDITED.take();
-            let edited = changed && controls.view.running;
+            let edited = changed && controls.view.running();
             let mut folded = FOLDED.get();
             // Prefer any edit or takeover to an utterance already queued.
             let focused = !folded && GetForegroundWindow() == hwnd && GetFocus() == input;
@@ -451,7 +468,7 @@ pub(super) fn run(ui: Ui) -> Result<()> {
                     }
                     Err(_) => controls.view.message = voice_unavailable(),
                 }
-            } else if action == DICTATE && focused && !controls.view.running {
+            } else if action == DICTATE && focused && !controls.view.running() {
                 voice = voice::Session::start().ok();
                 controls.view.message = if voice.is_some() {
                     tr(
@@ -467,7 +484,7 @@ pub(super) fn run(ui: Ui) -> Result<()> {
                 controls.stop();
             }
             if matches!(action, FOLD | STOP) {
-                if controls.view.running {
+                if controls.view.running() {
                     controls.stop();
                 } else if folded {
                     controls.capture_target(true);
@@ -511,6 +528,15 @@ pub(super) fn run(ui: Ui) -> Result<()> {
                     LPARAM(end as isize),
                 );
                 SendMessageW(message, EM_SCROLLCARET, WPARAM(0), LPARAM(0));
+            }
+            let frame = controls.spinner(animations == 0).filter(|_| !folded);
+            if SPINNER.replace(frame) != frame {
+                let mut dirty = RECT::default();
+                if GetClientRect(hwnd, &mut dirty).is_ok() {
+                    dirty.right = BAR * panel.dpi / 96;
+                    dirty.top = dirty.bottom - dirty.right;
+                    let _ = InvalidateRect(hwnd, Some(&dirty), false);
+                }
             }
         }
         controls.stop();

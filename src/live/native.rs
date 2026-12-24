@@ -1,5 +1,5 @@
-//! AT-SPI coordinates belong to one client. They cannot be projected onto a
-//! portal monitor. Revalidate the named control and invoke its native action.
+//! Named actions use the native backend (AX or AT-SPI). Never project
+//! accessibility bounds onto a screenshot or use them for pointer input.
 use super::{history::History, overlay, tr, Options, Plan, Window};
 use anyhow::{ensure, Result};
 use std::time::{Duration, Instant};
@@ -12,14 +12,21 @@ pub(super) async fn execute(
     mut history: History,
     mut approval: impl tokio::io::AsyncBufRead + Unpin,
     mut panel: Option<&mut overlay::Turn>,
+    client: &mut super::Planner,
 ) -> Result<()> {
     let expected = options.expect.as_deref();
     let mut applied = Vec::new();
     loop {
         if plan.pending.is_empty() && plan.feed.is_some() {
+            if let Some(ui) = panel.as_deref() {
+                ui.phase(overlay::Phase::Waiting);
+            }
             plan.receive().await?;
         }
         window.check_pointer()?;
+        if let Some(ui) = panel.as_deref() {
+            ui.phase(overlay::Phase::Inspecting);
+        }
         // Toolkits can queue an accessible press and finish its animation
         // later. Retry observations only, never repeat the press.
         let deadline = Instant::now() + Duration::from_millis(1200);
@@ -41,6 +48,8 @@ pub(super) async fn execute(
             tokio::time::sleep(Duration::from_millis(70)).await;
             window.check_pointer()?;
         };
+        window.check_pointer()?;
+        plan.check_stream().await?;
         if before.complete && expected.is_some() && before.expected_visible {
             if plan.pending.is_empty() && plan.feed.is_none() {
                 history.verified(window, options).await;
@@ -52,6 +61,25 @@ pub(super) async fn execute(
             return Ok(());
         }
         if plan.pending.is_empty() {
+            if expected.is_some()
+                && !window.semantic_only()
+                && !history.replaying()
+                && !applied.is_empty()
+            {
+                // Preserve the optional final vision check for canvas status.
+                // No previous point, image, or further action is authorized.
+                let model = client.model(options).await?;
+                let frame = super::planning_frame(window, true).await?;
+                window.check_pointer()?;
+                let decision = model
+                    .decide(options, &frame, &applied, &before, true, None)
+                    .await?;
+                ensure!(
+                    matches!(decision, super::Action::Done {}),
+                    "expected status not verified"
+                );
+                return Ok(());
+            }
             ensure!(
                 !applied.is_empty() && expected.is_none(),
                 "no further accessible button or expected status"
@@ -65,6 +93,13 @@ pub(super) async fn execute(
         );
         let (action, name) = plan.next(&before, options).await?;
         ensure!(!applied.contains(&name), "repeated button blocked");
+        eprintln!(
+            "Accessibility button {name:?} ({} queued)",
+            plan.pending.len()
+        );
+        eprintln!("Step {} (native action, no screenshot)", applied.len() + 1);
+        #[cfg(target_os = "macos")]
+        let cue = before.button_bounds(&name).map(overlay::Cue::button);
         let prompt = format!(
             "{:?} · {}",
             options.window.as_deref().unwrap_or_default(),
@@ -80,23 +115,46 @@ pub(super) async fn execute(
             approval.read_line(&mut answer).await?;
             ensure!(answer.trim() == "yes", "cancelled");
         }
+        let execution = Instant::now();
+        if let Some(ui) = panel.as_deref() {
+            ui.phase(overlay::Phase::Checking);
+        }
         let fresh = window.controls(None, expected).await;
         ensure!(
-            fresh.complete && !fresh.expected_visible && fresh.buttons == before.buttons,
+            fresh.complete && !fresh.expected_visible && fresh.resolve(&name)?.is_some(),
             "accessible controls changed, stopped"
         );
         plan.check_stream().await?;
         history.check_scope(window)?;
         window.check_pointer()?;
-        window.activate_button(&name).await?;
+        if let Some(ui) = panel.as_deref() {
+            ui.phase(overlay::Phase::Executing);
+        }
+        #[cfg(target_os = "macos")]
+        let destination = fresh.button_bounds(&name);
+        window.activate_button(&name, before, fresh).await?;
+        #[cfg(target_os = "macos")]
+        if let (Some(cue), Some(bounds)) = (cue, destination) {
+            cue.button_dispatched(bounds);
+        }
+        window.dispatched();
+        if let Some(ui) = panel.as_deref_mut() {
+            ui.dispatched(Some(&name));
+        }
         history.applied(Some(&name));
         applied.push(name);
         eprintln!(
-            "{}",
-            tr("Confirmed input dispatched.", "已执行确认的操作。")
+            "{} ({} ms)",
+            tr("Confirmed input dispatched.", "已执行确认的操作。"),
+            execution.elapsed().as_millis()
         );
-        if expected.is_some() || !plan.pending.is_empty() || plan.feed.is_some() {
-            tokio::time::sleep(Duration::from_millis(80)).await;
+        if expected.is_none() && plan.pending.is_empty() && plan.feed.is_none() {
+            eprintln!("Requested button presses dispatched. No status check requested.");
+            return Ok(());
         }
+        if let Some(ui) = panel.as_deref() {
+            ui.phase(overlay::Phase::Settling);
+        }
+        tokio::time::sleep(Duration::from_millis(35)).await;
     }
 }

@@ -5,12 +5,19 @@ use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(super) struct Controls {
+    #[cfg(target_os = "macos")]
+    pub scene: Option<std::sync::Mutex<nova::platform::mac::elements::LiveScene>>,
     pub buttons: Vec<(String, u32, u32)>,
     pub expected_visible: bool,
     pub complete: bool,
 }
 
 impl Controls {
+    #[cfg(target_os = "macos")]
+    pub fn button_bounds(&self, name: &str) -> Option<nova::platform::UiBounds> {
+        self.scene.as_ref()?.lock().ok()?.button_bounds(name)
+    }
+
     /// A transition can shorten the settling delay, but only a fresh
     /// frame and fresh resolution after approval can authorize input.
     pub fn next_ready(&self, before: &Self, pressed: &str, next: &str) -> bool {

@@ -57,6 +57,10 @@ const ENGINES: [(&str, SearchEngine); 6] = [
 /// Parse the command grammar, never the subject matter. Only the suffix is
 /// search data. Preserve its spelling, including case and internal spaces.
 pub(super) fn direct_search(goal: &str) -> Option<Proposal> {
+    search_command(goal, false)
+}
+
+fn search_command(goal: &str, conversational: bool) -> Option<Proposal> {
     let original = command(goal);
     let lower = original.to_ascii_lowercase();
     let mut text = strip(&lower, &["请", "please "]).unwrap_or(&lower);
@@ -98,7 +102,13 @@ pub(super) fn direct_search(goal: &str) -> Option<Proposal> {
         if strip(text, &["搜索引擎", "搜索栏", "搜索框", "搜索结果"]).is_some() {
             return None;
         }
-        let terms = strip(text, &["搜索一下", "搜索", "搜一下"])?;
+        let terms = strip(text, &["搜索一下", "搜索", "搜一下"]).or_else(|| {
+            if conversational {
+                strip(text, &["查一下", "查一查", "查查", "搜一搜", "look up "])
+            } else {
+                None
+            }
+        })?;
         (engine, terms.trim_start_matches(['：', ':']).trim_start())
     };
     Some(Proposal {
@@ -112,6 +122,7 @@ pub(super) fn direct_search(goal: &str) -> Option<Proposal> {
 // to act it must agree with the user's engine and literal search terms.
 pub(super) fn parse_search(goal: &str, payload: &str) -> Option<Proposal> {
     let proposed: Proposal = serde_json::from_str(payload).ok()?;
+    let goal = goal.trim_end_matches(['?', '？']).trim_end();
     let lower = goal.to_ascii_lowercase();
     let tail = strip(
         &lower,
@@ -126,7 +137,7 @@ pub(super) fn parse_search(goal: &str, payload: &str) -> Option<Proposal> {
         ],
     )
     .unwrap_or(&lower);
-    let request = direct_search(&goal[goal.len() - tail.len()..])?;
+    let request = search_command(&goal[goal.len() - tail.len()..], true)?;
     (request == proposed).then_some(request)
 }
 
@@ -201,6 +212,7 @@ pub(crate) fn launch_chrome() -> Result<()> {
 
 impl Turn {
     pub(super) async fn open_chrome(&mut self) -> Result<String> {
+        self.phase(super::Phase::Executing);
         let cancel = self.cancel.clone();
         let result = tokio::task::spawn_blocking(move || {
             ensure!(!cancel.is_cancelled(), "cancelled");
@@ -221,7 +233,11 @@ impl Turn {
         .into())
     }
 
-    pub(super) async fn search(&mut self, proposal: Option<Proposal>) -> Result<String> {
+    pub(super) async fn search(
+        &mut self,
+        proposal: Option<Proposal>,
+        review: bool,
+    ) -> Result<String> {
         let Some(Proposal { engine, query }) = proposal.filter(|p| public_terms(&p.query)) else {
             return Ok(invalid_search());
         };
@@ -233,6 +249,15 @@ impl Turn {
             SearchEngine::Baidu => tr("Baidu", "百度"),
             SearchEngine::Bing => "Bing",
         };
+        if review {
+            self.confirm(if zh() {
+                format!("用{name}搜索「{query}」？")
+            } else {
+                format!("Search {name} for {query:?}?")
+            })
+            .await?;
+        }
+        self.phase(super::Phase::Executing);
         let cancel = self.cancel.clone();
         let result = tokio::task::spawn_blocking(move || {
             ensure!(!cancel.is_cancelled(), "cancelled");
@@ -335,6 +360,38 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn conversational_lookups_need_an_exact_model_proposal_and_user_approval() {
+        let goal = "帮我用必应查一下杭州天气";
+        let payload = r#"{"engine":"bing","query":"杭州天气"}"#;
+        assert!(direct_search(goal).is_none());
+        assert!(parse_search(goal, r#"{"query":"杭州天气"}"#).is_none());
+        assert!(parse_search("不要帮我用必应查一下杭州天气", payload).is_none());
+        assert!(parse_search("帮我用必应查一下杭州天气然后发邮件", payload).is_none());
+        assert!(
+            parse_search("Could you look up Rust & C++?", r#"{"query":"Rust & C++"}"#).is_some()
+        );
+        let (out, mut views) = watch::channel(View::idle(""));
+        let (_tx, approvals) = mpsc::channel(1);
+        let cancel = CancellationToken::new();
+        let mut turn = Turn {
+            dispatched: 0,
+            last_button: None,
+            out,
+            approvals,
+            cancel: cancel.clone(),
+        };
+        let review = async {
+            views.changed().await.unwrap();
+            let view = views.borrow();
+            assert!(view.approval.is_some());
+            assert!(view.message.contains("杭州天气"));
+            cancel.cancel();
+        };
+        let (result, ()) = tokio::join!(turn.search(parse_search(goal, payload), true), review);
+        assert!(result.is_err());
+    }
+
     #[test]
     fn refuse_private_terms_urls_or_extra_actions() {
         for query in [
@@ -358,14 +415,19 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         let mut turn = Turn {
+            dispatched: 0,
+            last_button: None,
             out,
             approvals,
             cancel,
         };
         turn.open_chrome().await.unwrap();
-        turn.search(direct_search("打开 Chrome, 然后用Google搜索杭州天气"))
-            .await
-            .unwrap();
+        turn.search(
+            direct_search("打开 Chrome, 然后用Google搜索杭州天气"),
+            false,
+        )
+        .await
+        .unwrap();
         assert!(views.borrow().approval.is_none());
     }
 }

@@ -9,7 +9,8 @@ use tokio::sync::mpsc::Sender;
 const CAPTION: &str = r#"Reply concisely in the user's language for an on-screen caption. Give only the answer. No desktop state is visible. Never claim you acted. Never reveal planning or control markers in prose.
 For an explicit, unconditional instruction to perform one public web search, including opening Chrome to search, return only [[NOVA_SEARCH]]{"query":"exact search terms copied from the user"}. Keep the original language. Include "engine":"google", "engine":"baidu" or "engine":"bing" only when explicitly chosen. Chrome is a browser, not an engine. Never output a URL, command or extra fields.
 For example, 打开 Chrome 然后搜索上海天气 returns [[NOVA_SEARCH]]{"query":"上海天气"}. Open Chrome and search Bing for rust tutorials returns [[NOVA_SEARCH]]{"engine":"bing","query":"rust tutorials"}.
-Ask for missing details. Do not propose a search for private data, a negation, hypothetical, conflicting engines, a different browser or additional actions. Do not turn a web search into a window action.
+Conversational lookups count too: 帮我用必应查一下杭州天气 returns [[NOVA_SEARCH]]{"engine":"bing","query":"杭州天气"}. Could you look up Rust & C++? returns [[NOVA_SEARCH]]{"query":"Rust & C++"}. Omit the final question mark. Preserve the complete terms verbatim.
+Ask for missing details such as the city for local weather. Do not propose a search for private data, a negation, hypothetical, conflicting engines, a different browser or additional actions. Do not turn a web search into a window action.
 For explicit unconditional instructions to operate controls in the current app, return only [[NOVA_DESKTOP]] for approval. Answer ordinary questions normally."#;
 
 const MAX_WIRE: usize = 1024 * 1024;

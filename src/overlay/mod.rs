@@ -1,5 +1,7 @@
 //! A panel owns one supervised turn. UI approval is bound to one proposal,
 //! and cannot be sent through the model, the MCP transport or a chat response.
+mod activity;
+pub(crate) use activity::Phase;
 mod browser;
 mod controls;
 #[cfg(windows)]
@@ -58,14 +60,14 @@ pub(crate) fn zh() -> bool {
 struct View {
     message: String,
     approval: Option<u64>,
-    running: bool,
+    phase: Phase,
 }
 impl View {
     fn idle(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             approval: None,
-            running: false,
+            phase: Phase::Idle,
         }
     }
 }
@@ -182,15 +184,12 @@ impl Ui {
                 }
             }
             Command::Start { goal } => {
-                if self.views.borrow().borrow().running {
+                if self.views.borrow().borrow().running() {
                     return;
                 }
                 let cancel = CancellationToken::new();
                 let (tx, rx) = mpsc::channel(1);
-                let (out, views) = watch::channel(View {
-                    running: true,
-                    ..View::idle("")
-                });
+                let (out, views) = watch::channel(View::busy(Phase::Analyzing));
                 *self.views.borrow_mut() = views;
                 *active = Some(Active {
                     cancel: cancel.clone(),
@@ -200,6 +199,8 @@ impl Ui {
                 let target = self.target.get();
                 self.handle.spawn(async move {
                     let mut turn = Turn {
+                        dispatched: 0,
+                        last_button: None,
                         cancel: cancel.clone(),
                         out: out.clone(),
                         approvals: rx,
@@ -306,19 +307,51 @@ pub(crate) struct Turn {
     out: watch::Sender<View>,
     approvals: mpsc::Receiver<u64>,
     cancel: CancellationToken,
+    dispatched: usize,
+    last_button: Option<String>,
 }
 impl Turn {
-    fn progress(&self, message: impl Into<String>) {
-        self.out.send_replace(View {
-            running: true,
-            ..View::idle(message)
+    // Report only a successfully dispatched input. Never echo typed data
+    // or claim that an unverified application-side outcome succeeded.
+    pub(crate) fn dispatched(&mut self, button: Option<&str>) {
+        self.dispatched += 1;
+        self.last_button = button.map(str::to_owned);
+    }
+
+    pub(crate) fn completion(&self) -> String {
+        match (self.dispatched, &self.last_button) {
+            (0, _) => tr("No input was needed.", "无需执行操作。").into(),
+            (1, Some(button)) => format!("{} {button:?}", tr("Clicked", "已点击")),
+            (1, None) => tr("Sent one input.", "已发送一次操作。").into(),
+            (n, _) if zh() => format!("已执行 {n} 步操作。"),
+            (n, _) => format!("Dispatched {n} actions."),
+        }
+    }
+
+    pub(crate) fn phase(&self, phase: Phase) {
+        self.out.send_if_modified(|v| {
+            if v.phase == phase {
+                return false;
+            }
+            *v = View::busy(phase);
+            true
         });
+    }
+
+    fn progress(&self, message: impl Into<String>) {
+        let message = message.into();
+        if !message.trim().is_empty() {
+            self.out.send_replace(View {
+                phase: Phase::Streaming,
+                ..View::idle(message)
+            });
+        }
     }
     pub async fn confirm(&mut self, message: String) -> Result<()> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         self.out.send_replace(View {
-            running: true,
+            phase: Phase::Approval,
             approval: Some(id),
             ..View::idle(message)
         });
@@ -332,7 +365,7 @@ impl Turn {
                 break;
             }
         }
-        self.progress("");
+        self.phase(Phase::Checking);
         Ok(())
     }
     async fn run(&mut self, target: Option<Foreground>, goal: &str) -> Result<String> {
@@ -362,13 +395,14 @@ impl Turn {
             }
         }
         if let Backend::Acp { command, args } = backend {
+            self.phase(Phase::Waiting);
             return acp::run(&command, &args, goal, update).await;
         }
         if open_chrome_request(goal) {
             return self.open_chrome().await;
         }
         if let Some(request) = browser::direct_search(goal) {
-            return self.search(Some(request)).await;
+            return self.search(Some(request), false).await;
         }
         if matches!(&backend, Backend::OnDevice { .. }) && !live::direct_request(goal) {
             self.progress(tr(
@@ -387,6 +421,7 @@ impl Turn {
             .context(LocalInference);
         }
         if !local && !live::direct_request(goal) {
+            self.phase(Phase::Waiting);
             let model = ModelClient::from_backend(backend, 9562, None).await?;
             let answer = model
                 .chat(goal, |text| {
@@ -396,7 +431,9 @@ impl Turn {
                 })
                 .await?;
             if let Some(payload) = answer.trim().strip_prefix(browser::SEARCH) {
-                return self.search(browser::parse_search(goal, payload)).await;
+                return self
+                    .search(browser::parse_search(goal, payload), true)
+                    .await;
             }
             if answer.trim() != browser::DESKTOP {
                 return Ok(answer);
@@ -413,6 +450,7 @@ impl Turn {
             "Switch to the app first, then ask again.",
             "请先切到要操作的应用，再告诉我需要做什么。",
         ))?;
+        self.phase(Phase::Inspecting);
         live::panel(
             target.pid,
             target.id,
@@ -497,6 +535,18 @@ impl Cue {
             return format!("{message}  ({x:.0}, {y:.0})");
         }
         message
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn button(bounds: nova::platform::UiBounds) -> Self {
+        nova::platform::mac::cursor_overlay::propose_button(bounds);
+        Self(Some(bounds.center()))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn button_dispatched(mut self, bounds: nova::platform::UiBounds) {
+        self.0 = None;
+        nova::platform::mac::cursor_overlay::confirmed_button(bounds);
     }
 
     pub fn new(point: Option<(f64, f64)>) -> Self {
@@ -616,6 +666,8 @@ mod tests {
         let (tx, approvals) = mpsc::channel(2);
         let cancel = CancellationToken::new();
         let mut turn = Turn {
+            dispatched: 0,
+            last_button: None,
             out,
             approvals,
             cancel: cancel.clone(),

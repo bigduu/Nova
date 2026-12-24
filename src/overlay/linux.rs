@@ -34,6 +34,7 @@ struct Panel {
     window: gtk::Window,
     bar: gtk::Box,
     logo: gtk::DrawingArea,
+    spinner: Rc<Cell<Option<u8>>>,
     input: gtk::Entry,
     answer: gtk::Label,
     scroll: gtk::ScrolledWindow,
@@ -97,7 +98,9 @@ impl Panel {
         let bar = gtk::Box::new(Orientation::Horizontal, 0);
         bar.add_css_class("bar");
         let logo = gtk::DrawingArea::new();
-        logo.set_draw_func(draw_logo);
+        let spinner = Rc::new(Cell::new(None));
+        let frame = spinner.clone();
+        logo.set_draw_func(move |_, ctx, w, h| draw_logo(frame.get(), ctx, w, h));
         logo.set_cursor_from_name(Some("grab"));
         logo.set_tooltip_text(Some(tr(
             "Click to toggle or stop · Drag to move · Right-click for settings",
@@ -122,6 +125,7 @@ impl Panel {
             window,
             bar,
             logo,
+            spinner,
             input,
             answer,
             scroll,
@@ -141,7 +145,7 @@ impl Panel {
         }
         let mut controls = self.controls.borrow_mut();
         let opening = tag == FOLD && self.folded.get();
-        if tag == FOLD && !controls.view.running {
+        if tag == FOLD && !controls.view.running() {
             if opening {
                 controls.capture_target(true);
             } else {
@@ -162,7 +166,20 @@ impl Panel {
         }
     }
 
+    fn animate(&self) {
+        let controls = self.controls.borrow();
+        let frame = if !self.folded.get() && controls.view.loading() {
+            controls.spinner(!self.window.settings().is_gtk_enable_animations())
+        } else {
+            None
+        };
+        if self.spinner.replace(frame) != frame {
+            self.logo.queue_draw();
+        }
+    }
+
     fn render(&self) {
+        self.animate();
         let folded = self.folded.get();
         let view = self.controls.borrow().view.clone();
         let lines = caption_lines(&view);
@@ -223,7 +240,7 @@ impl Panel {
             #[weak]
             panel,
             move |_| {
-                if panel.controls.borrow().view.running {
+                if panel.controls.borrow().view.running() {
                     panel.action(STOP);
                 }
             }
@@ -360,7 +377,7 @@ impl Panel {
     }
 }
 
-fn draw_logo(_: &gtk::DrawingArea, context: &gtk::cairo::Context, w: i32, h: i32) {
+fn draw_logo(frame: Option<u8>, context: &gtk::cairo::Context, w: i32, h: i32) {
     let [x, y, side, _] = layout(0, false).logo;
     let size = if w == ORB { w } else { side };
     if w != ORB {
@@ -388,6 +405,12 @@ fn draw_logo(_: &gtk::DrawingArea, context: &gtk::cairo::Context, w: i32, h: i32
     let _ = context.fill();
     context.arc(38.5, 17.5, 2.5, 0., std::f64::consts::TAU);
     let _ = context.fill();
+    if let Some(frame) = frame {
+        for (x, y, r) in super::activity::trail(frame) {
+            context.arc(x, y, r, 0., std::f64::consts::TAU);
+            let _ = context.fill();
+        }
+    }
 }
 
 pub(super) fn run(ui: Ui) -> Result<()> {
@@ -413,9 +436,12 @@ pub(super) fn run(ui: Ui) -> Result<()> {
                 if !panel.window.is_active() {
                     controls.capture_target(false);
                 }
-                if controls.update() {
-                    drop(controls);
+                let refresh = controls.update();
+                drop(controls);
+                if refresh {
                     panel.render();
+                } else {
+                    panel.animate();
                 }
                 glib::ControlFlow::Continue
             }

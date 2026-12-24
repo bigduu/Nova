@@ -85,10 +85,36 @@ pub(super) struct Desktop {
 }
 
 impl Desktop {
+    #[cfg(target_os = "macos")]
+    fn check_receiver(&self, x: f64, y: f64) -> Result<()> {
+        // macOS can show a separate sharing indicator owned by the
+        // same process. Only reject an overlapping input destination.
+        let windows = platform::window_manager()
+            .list_windows()
+            .map_err(|_| anyhow::anyhow!("cannot recheck target"))?;
+        ensure!(
+            select(&self.query, &windows)? == self.target
+                && !windows.iter().any(|w| w.is_visible
+                    && w.pid == self.target.pid
+                    && w.id != self.target.id
+                    && x >= w.x
+                    && x < w.x + w.width
+                    && y >= w.y
+                    && y < w.y + w.height),
+            "another window may receive this action"
+        );
+
+        Ok(())
+    }
+
     pub async fn new(query: String) -> Result<Self> {
         let (query, target) =
             tokio::task::spawn_blocking(move || locate(&query).map(|target| (query, target)))
                 .await??;
+        Self::selected(query, target)
+    }
+
+    fn selected(query: String, target: Target) -> Result<Self> {
         eprintln!("Selected window {} (PID {})", target.id, target.pid);
         #[cfg(target_os = "linux")]
         let semantic = platform::linux::is_wayland();
@@ -121,18 +147,19 @@ impl Desktop {
             pid > 0 && id > 0 && pid != std::process::id() as i32,
             "invalid desktop selection"
         );
-        let title = tokio::task::spawn_blocking(move || {
+        let (title, target) = tokio::task::spawn_blocking(move || {
             let windows = platform::window_manager()
                 .list_windows()
                 .map_err(anyhow::Error::msg)?;
             let selected = windows
-                .into_iter()
+                .iter()
                 .find(|w| w.is_visible && w.pid == pid && w.id == id && !w.title.trim().is_empty())
                 .context("the previous window is no longer available")?;
-            Ok::<_, anyhow::Error>(selected.title)
+            let target = select(&selected.title, &windows)?;
+            Ok::<_, anyhow::Error>((selected.title.clone(), target))
         })
         .await??;
-        let mut desktop = Self::new(title).await?;
+        let mut desktop = Self::selected(title, target)?;
         ensure!(
             desktop.target.id == id && desktop.target.pid == pid,
             "desktop selection changed"
@@ -180,8 +207,53 @@ impl Window for Desktop {
         self.pointer.is_none()
     }
 
+    fn native_buttons(&self) -> bool {
+        cfg!(target_os = "macos") || self.semantic_only()
+    }
+
+    #[cfg(target_os = "macos")]
+    async fn activate_button(
+        &mut self,
+        name: &str,
+        approved: Controls,
+        current: Controls,
+    ) -> Result<()> {
+        let approved = approved
+            .scene
+            .context("no approved AX scene")?
+            .into_inner()
+            .ok()
+            .context("AX scene unavailable")?;
+        let current = current
+            .scene
+            .context("no current AX scene")?
+            .into_inner()
+            .ok()
+            .context("AX scene unavailable")?;
+        let (x, y) = current
+            .button_bounds(name)
+            .context("no unique AX button")?
+            .center();
+        self.check_receiver(x, y)?;
+        self.check_pointer()?;
+        current
+            .press(&approved, self.target.pid, self.target.id, name, || {
+                self.check_pointer().is_ok()
+            })
+            .map_err(anyhow::Error::msg)
+    }
+
     #[cfg(target_os = "linux")]
-    async fn activate_button(&self, name: &str) -> Result<()> {
+    async fn activate_button(
+        &mut self,
+        name: &str,
+        approved: Controls,
+        current: Controls,
+    ) -> Result<()> {
+        ensure!(
+            approved.buttons == current.buttons,
+            "accessible controls changed, stopped"
+        );
         let query = self.query.clone();
         let expected = self.target;
         let name = name.to_owned();
@@ -238,6 +310,8 @@ impl Window for Desktop {
     async fn controls(&self, frame: Option<&Frame>, expected: Option<&str>) -> Controls {
         let expected = expected.map(str::to_owned);
         let target = self.target;
+        #[cfg(target_os = "macos")]
+        let native = frame.is_none();
         let view = frame
             .map(|frame| frame.view)
             .unwrap_or(nova::display::view::ViewFrame {
@@ -245,6 +319,7 @@ impl Window for Desktop {
                 region: target.size,
                 screenshot: target.size,
             });
+        let include_content = expected.is_some() || (cfg!(target_os = "macos") && frame.is_none());
         tokio::task::spawn_blocking(move || {
             use platform::{UiBounds, UiReadMode, UiSnapshotOptions, UiTarget};
             let window = UiTarget {
@@ -261,7 +336,7 @@ impl Window for Desktop {
                 document_url: None,
             };
             let options = UiSnapshotOptions {
-                mode: if expected.is_some() {
+                mode: if include_content {
                     UiReadMode::All
                 } else {
                     UiReadMode::Interactive
@@ -271,13 +346,23 @@ impl Window for Desktop {
                 deadline: std::time::Instant::now() + Duration::from_millis(350),
             };
             #[cfg(target_os = "macos")]
-            let snapshot = platform::mac::elements::read_live_snapshot(&window, options);
+            let snapshot = if native {
+                platform::mac::elements::read_live_scene(&window, options)
+                    .map(|(snapshot, scene)| (snapshot, Some(std::sync::Mutex::new(scene))))
+            } else {
+                platform::mac::elements::read_live_snapshot(&window, options)
+                    .map(|snapshot| (snapshot, None))
+            };
             #[cfg(not(target_os = "macos"))]
             let snapshot = platform::ui_tree().read_snapshot(&window, options);
             let Ok(snapshot) = snapshot else {
                 return Controls::default();
             };
+            #[cfg(target_os = "macos")]
+            let (snapshot, scene) = snapshot;
             let mut controls = Controls {
+                #[cfg(target_os = "macos")]
+                scene,
                 complete: snapshot.coverage == platform::UiReadCoverage::Complete,
                 ..Controls::default()
             };
@@ -419,22 +504,7 @@ impl Window for Desktop {
                     .view
                     .resolve_strict_region((*x).into(), (*y).into(), 1., 1.)
                     .map_err(anyhow::Error::msg)?;
-                // macOS can show a separate sharing indicator owned by the
-                // same process. Only reject an overlapping input destination.
-                let windows = platform::window_manager()
-                    .list_windows()
-                    .map_err(|_| anyhow::anyhow!("cannot recheck target"))?;
-                ensure!(
-                    select(&self.query, &windows)? == self.target
-                        && !windows.iter().any(|w| w.is_visible
-                            && w.pid == self.target.pid
-                            && w.id != self.target.id
-                            && x >= w.x
-                            && x < w.x + w.width
-                            && y >= w.y
-                            && y < w.y + w.height),
-                    "another window may receive this action"
-                );
+                self.check_receiver(x, y)?;
                 self.check_pointer()?;
                 if let Action::Scroll { lines, .. } = action {
                     input.scroll_at(x, y, *lines, target)?;

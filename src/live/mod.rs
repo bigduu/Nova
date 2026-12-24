@@ -2,6 +2,7 @@
 mod delta;
 mod desktop;
 mod history;
+mod native;
 mod plan;
 mod planning;
 mod preview;
@@ -9,8 +10,6 @@ mod routines;
 mod semantic;
 mod stream;
 mod target;
-#[cfg(target_os = "linux")]
-mod wayland;
 use plan::{Controls, Plan};
 pub(crate) use preview::local_preview;
 use target::Target;
@@ -19,7 +18,7 @@ mod tests;
 
 use crate::{
     config::{self, Backend, Mode},
-    overlay::{self, translate as tr},
+    overlay::{self, translate as tr, Phase},
     provider::ModelClient,
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -82,8 +81,8 @@ pub struct Options {
     /// After local matching, go straight to the window image. Preview also sends the image.
     #[arg(long, requires = "window", conflicts_with = "local_only")]
     vision: bool,
-    /// Resolve simple buttons locally and stream complex plans for on-device matching.
-    #[arg(long, requires="window", conflicts_with_all=["local_only","vision","ocr","local_match"])]
+    /// Stream search intent or, with --window, plan button presses as they arrive.
+    #[arg(long, conflicts_with_all=["search","local_only","vision","ocr","local_match"])]
     stream: bool,
     /// Warm the shared MiniLM encoder during window selection with a fixed test string.
     #[arg(long, requires = "shared")]
@@ -194,8 +193,15 @@ trait Window {
     fn semantic_only(&self) -> bool {
         false
     }
-    #[cfg(target_os = "linux")]
-    async fn activate_button(&self, _name: &str) -> Result<()> {
+    fn native_buttons(&self) -> bool {
+        self.semantic_only()
+    }
+    async fn activate_button(
+        &mut self,
+        _name: &str,
+        _approved: Controls,
+        _current: Controls,
+    ) -> Result<()> {
         bail!("no accessible button backend")
     }
     fn routine_scope(&self) -> Option<String> {
@@ -465,7 +471,7 @@ async fn match_target(
         return Ok((plan, Some(planning_frame(window, options.execute).await?)));
     }
     let choose = Target::Match(options.goal.clone()).resolve(native, options);
-    let (name, frame) = if options.execute && !window.semantic_only() {
+    let (name, frame) = if options.execute && !window.native_buttons() {
         let (name, frame) = tokio::try_join!(choose, planning_frame(window, true))?;
         (name, Some(frame))
     } else {
@@ -523,6 +529,7 @@ async fn initial_plan(
             )
         };
         ui.confirm(prompt.into()).await?;
+        ui.phase(Phase::Waiting);
     }
     let labels = native.labels();
     if options.vision || labels.is_empty() {
@@ -545,7 +552,7 @@ async fn initial_plan(
     // Visual execution requires a local frame for the approval guard.
     // Capture it during text planning. If vision is requested, ground the
     // proposal on this same frame. Re-capture after approval on every route.
-    let (plan, frame) = if options.execute && !window.semantic_only() {
+    let (plan, frame) = if options.execute && !window.native_buttons() {
         let (plan, frame) = tokio::try_join!(choose, planning_frame(window, true))?;
         (plan, Some(frame))
     } else {
@@ -656,9 +663,16 @@ async fn supervised(
         return Ok(());
     }
 
-    #[cfg(target_os = "linux")]
-    if window.semantic_only() {
-        return wayland::execute(options, window, plan, history, approval, panel).await;
+    if window.semantic_only()
+        || (options.execute
+            && window.native_buttons()
+            && native.complete
+            && prepared.is_none()
+            && !options.vision
+            && !options.ocr
+            && !plan.pending.is_empty())
+    {
+        return native::execute(options, window, plan, history, approval, panel, &mut client).await;
     }
 
     let mut attempts = Vec::new();
@@ -673,6 +687,13 @@ async fn supervised(
             std::time::Instant::now()
         };
         window.check_pointer()?;
+        if let Some(ui) = panel.as_deref() {
+            ui.phase(if plan.pending.is_empty() && plan.feed.is_some() {
+                Phase::Waiting
+            } else {
+                Phase::Inspecting
+            });
+        }
         let frame = match prepared.take() {
             Some(frame) => frame,
             None => next_frame(window, &mut plan, options.execute).await?,
@@ -728,6 +749,9 @@ async fn supervised(
                 !history.replaying(),
                 "saved sequence ended without the requested native status"
             );
+            if let Some(ui) = panel.as_deref() {
+                ui.phase(Phase::Waiting);
+            }
             let response = client
                 .model(options)
                 .await?
@@ -791,7 +815,12 @@ async fn supervised(
                 return Ok(());
             }
             _ if attempts.len() >= usize::from(options.max_steps) => bail!("action limit reached"),
-            Action::Wait {} => tokio::time::sleep(Duration::from_millis(500)).await,
+            Action::Wait {} => {
+                if let Some(ui) = panel.as_deref() {
+                    ui.phase(Phase::Settling);
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await
+            }
             _ => {
                 ensure!(
                     attempts.last() != Some(&decision)
@@ -840,8 +869,14 @@ async fn supervised(
                 plan.check_stream().await?;
                 history.check_scope(window)?;
                 window.check_pointer()?;
+                if let Some(ui) = panel.as_deref() {
+                    ui.phase(Phase::Executing);
+                }
                 window.apply(&frame, &decision, label.as_deref())?;
                 window.dispatched();
+                if let Some(ui) = panel.as_deref_mut() {
+                    ui.dispatched(label.as_deref());
+                }
                 cue.dispatched(if let Action::Scroll { lines, .. } = &decision {
                     Some(*lines)
                 } else {
@@ -859,6 +894,9 @@ async fn supervised(
                 {
                     eprintln!("Requested button presses dispatched. No status check requested.");
                     return Ok(());
+                }
+                if let Some(ui) = panel.as_deref() {
+                    ui.phase(Phase::Settling);
                 }
                 verify_only |= last_planned_button;
                 let settled = tokio::time::Instant::now() + Duration::from_millis(200);
@@ -967,7 +1005,11 @@ async fn search_query(options: &Options) -> Result<(SearchEngine, String)> {
         let model =
             ModelClient::connect(options.port.unwrap_or(9562), options.model.as_deref()).await?;
         let started = std::time::Instant::now();
-        let decision = model.interpret_search(&options.goal).await?;
+        let decision = if options.stream {
+            model.stream_search(&options.goal).await?
+        } else {
+            model.interpret_search(&options.goal).await?
+        };
         eprintln!("Planning took {} ms.", started.elapsed().as_millis());
         match decision {
             Action::Search { engine, query } => (engine, query),
@@ -1041,8 +1083,11 @@ pub(crate) async fn panel(
         similar_routines: false,
         expect: None,
     };
-    supervised(&options, &mut desktop, tokio::io::empty(), Some(ui)).await?;
-    Ok(tr("The operation has ended.", "操作已结束。").into())
+    match supervised(&options, &mut desktop, tokio::io::empty(), Some(ui)).await {
+        Ok(()) => Ok(ui.completion()),
+        Err(error) if error.is::<stream::Clarification>() => Ok(error.to_string()),
+        Err(error) => Err(error),
+    }
 }
 
 async fn confirm_browser(execute: bool, prompt: &str) -> Result<bool> {

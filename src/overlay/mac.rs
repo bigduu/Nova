@@ -24,6 +24,7 @@ use objc2_foundation::{
     MainThreadMarker, NSNotification, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString,
 };
 use std::cell::{Cell, RefCell};
+use std::time::Instant;
 
 const ORB: f64 = super::layout::ORB as f64;
 const WIDTH: f64 = super::layout::WIDTH as f64;
@@ -99,6 +100,8 @@ define_class!(
 
 #[derive(Default)]
 struct Surface {
+    spinner: Cell<Option<u8>>,
+    reveal: Cell<Option<f64>>,
     action: Cell<usize>,
     edited: Cell<bool>,
     drag: Cell<Option<(NSPoint, NSPoint)>>,
@@ -138,11 +141,13 @@ define_class!(
 
     impl NovaLiveSurface {
         #[unsafe(method(drawRect:))]
-        fn draw(&self, _dirty: NSRect) {
+        fn draw(&self, dirty: NSRect) {
+            NSColor::clearColor().set();
+            objc2_app_kit::NSRectFillUsingOperation(dirty, objc2_app_kit::NSCompositingOperation::Copy);
             if self.bounds().size.width <= ORB {
                 draw_orb(0., 0., ORB);
             } else {
-                draw_background(self.bounds());
+                draw_background(self.bounds(), self.ivars().reveal.get().unwrap_or(1.), self.ivars().spinner.get());
             }
         }
 
@@ -185,7 +190,7 @@ define_class!(
     }
 );
 
-fn draw_background(bounds: NSRect) {
+fn draw_background(bounds: NSRect, progress: f64, spinner: Option<u8>) {
     // Keep the text fully opaque while the app behind the pill remains visible.
     let pane = |frame, radius| {
         NSColor::windowBackgroundColor()
@@ -197,9 +202,27 @@ fn draw_background(bounds: NSRect) {
         path.setLineWidth(0.65);
         path.stroke();
     };
-    pane(rect(0., 0., WIDTH, BAR), BAR / 2.);
-    let [x, y, side, _] = super::layout::layout(0, false).logo.map(f64::from);
-    draw_orb(x, BAR - y - side, side);
+    let inset = (WIDTH - ORB) * (1. - progress);
+    let h = ORB + (BAR - ORB) * progress;
+    if progress > 0. {
+        pane(rect(inset, BAR - h, WIDTH - inset, h), h / 2.);
+    }
+    let [x, _, side, _] = super::layout::layout(0, false).logo.map(f64::from);
+    let size = ORB + (side - ORB) * progress;
+    draw_orb(inset + x * progress, BAR - (h + size) * 0.5, size);
+    if let Some(frame) = spinner {
+        let k = side / f64::from(super::layout::ARTBOARD);
+        NSColor::colorWithSRGBRed_green_blue_alpha(0.10, 0.78, 0.57, 1.).set();
+        for (cx, cy, r) in super::activity::trail(frame) {
+            NSBezierPath::bezierPathWithOvalInRect(rect(
+                x + (cx - r) * k,
+                (BAR + side) * 0.5 - (cy + r) * k,
+                2. * r * k,
+                2. * r * k,
+            ))
+            .fill();
+        }
+    }
     if bounds.size.height > BAR {
         pane(
             rect(0., BAR + GAP, WIDTH, bounds.size.height - BAR - GAP),
@@ -233,7 +256,15 @@ fn draw_orb(left: f64, bottom: f64, size: f64) {
         .fill();
 }
 
+fn reduced_motion() -> bool {
+    let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+    // SAFETY: NSWorkspace exposes this read-only BOOL on every supported macOS.
+    unsafe { msg_send![&*workspace, accessibilityDisplayShouldReduceMotion] }
+}
+
 pub(super) struct Panel {
+    transition: Cell<Option<(Instant, f64)>>,
+    reduced: Cell<bool>,
     window: Retained<NovaLivePanel>,
     surface: Retained<NovaLiveSurface>,
     input: Retained<NSTextField>,
@@ -322,6 +353,8 @@ impl Panel {
         message.setTextContainerInset(NSSize::new(0., 0.));
         surface.addSubview(&scroll);
         let this = Self {
+            transition: Cell::new(None),
+            reduced: Cell::new(reduced_motion()),
             window,
             surface,
             input,
@@ -369,11 +402,24 @@ impl Panel {
         if !self.input.isHidden() {
             self.toggle();
         }
+        self.finish_transition();
         self.window.orderOut(None);
     }
 
     fn toggle(&self) {
-        if self.input.isHidden() {
+        let opening = self.input.isHidden();
+        self.reduced.set(reduced_motion());
+        let surface = self.surface.ivars();
+        let from = surface
+            .reveal
+            .get()
+            .unwrap_or(if opening { 0. } else { 1. });
+        surface.spinner.set(None);
+        if !self.reduced.get() {
+            surface.reveal.set(Some(from));
+            self.input.setAlphaValue(0.);
+        }
+        if opening {
             self.controls.borrow_mut().capture_target(true);
             self.input.setHidden(false);
             self.render();
@@ -386,7 +432,50 @@ impl Panel {
             self.scroll.setHidden(true);
             self.status.setHidden(true);
             self.controls.borrow_mut().view.message.clear();
+            self.resize(WIDTH, BAR);
+        }
+        if self.reduced.get() {
+            self.finish_transition();
+        } else {
+            // Start after window selection and focus acquisition. Neither
+            // operation should consume any of the reveal's frame budget.
+            self.transition.set(Some((Instant::now(), from)));
+        }
+    }
+
+    fn finish_transition(&self) {
+        self.transition.set(None);
+        self.surface.ivars().reveal.set(None);
+        self.input.setAlphaValue(1.);
+        if self.input.isHidden() {
             self.resize(ORB, ORB);
+        }
+        self.surface.setNeedsDisplay(true);
+    }
+
+    fn animate(&self) {
+        let surface = self.surface.ivars();
+        if let Some((start, from)) = self.transition.get() {
+            let opening = !self.input.isHidden();
+            let t = (start.elapsed().as_secs_f64() / 0.18).min(1.);
+            if t >= 1. || self.controls.borrow().view.running() {
+                self.finish_transition();
+            } else {
+                let end = if opening { 1. } else { 0. };
+                let progress = from + (end - from) * (1. - (1. - t).powi(3));
+                surface.reveal.set(Some(progress));
+                self.input.setAlphaValue(((progress - 0.8) * 5.).max(0.));
+                self.surface.setNeedsDisplay(true);
+                return;
+            }
+        }
+        if self.input.isHidden() {
+            return;
+        }
+        let next = self.controls.borrow().spinner(self.reduced.get());
+        if surface.spinner.replace(next) != next {
+            // Leave the native field, caption, selection and shadow untouched.
+            self.surface.setNeedsDisplayInRect(rect(4., 4., 40., 40.));
         }
     }
 
@@ -402,8 +491,8 @@ impl Panel {
         self.resize(WIDTH, height);
         self.status.setHidden(v.approval.is_none());
         self.status.setStringValue(&NSString::from_str(tr(
-            "⌘↩ Approve once     Esc Stop",
-            "⌘↩ 确认这一步     Esc 停止",
+            "Awaiting approval     ⌘↩ Approve once     Esc Stop",
+            "等待确认     ⌘↩ 确认这一步     Esc 停止",
         )));
         self.scroll.setHidden(lines == 0);
         if lines > 0 {
@@ -437,9 +526,9 @@ impl Panel {
             controls.capture_target(false);
         }
         let changed = self.surface.ivars().edited.take();
-        let edited = changed && controls.view.running;
+        let edited = changed && controls.view.running();
         let mut speaking = self.voice.borrow_mut();
-        if action == DICTATE && speaking.is_none() && !controls.view.running && !changed {
+        if action == DICTATE && speaking.is_none() && !controls.view.running() && !changed {
             drop(controls);
             if self.input.isHidden() {
                 self.toggle();
@@ -447,6 +536,7 @@ impl Panel {
                 self.window.makeKeyAndOrderFront(None);
                 self.window.makeFirstResponder(Some(&self.input));
             }
+            self.finish_transition();
             *speaking = Some(voice::Session::new(self.window.mtm()));
             controls = self.controls.borrow_mut();
             action = 0;
@@ -484,13 +574,14 @@ impl Panel {
             }
             drop(controls);
             self.render();
+            self.animate();
             return true;
         }
         if edited {
             controls.stop();
         }
         if matches!(action, FOLD | STOP) {
-            if controls.view.running {
+            if controls.view.running() {
                 controls.stop();
             } else {
                 drop(controls);
@@ -510,6 +601,7 @@ impl Panel {
         if refresh {
             self.render();
         }
+        self.animate();
         true
     }
 }

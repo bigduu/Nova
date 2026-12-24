@@ -39,6 +39,7 @@ fn options() -> Options {
 
 #[derive(Default)]
 struct Fake {
+    native: bool,
     inputs: usize,
     observations: usize,
     stale: bool,
@@ -53,6 +54,23 @@ struct Fake {
 }
 
 impl Window for Fake {
+    fn native_buttons(&self) -> bool {
+        self.native
+    }
+    async fn activate_button(
+        &mut self,
+        name: &str,
+        before: Controls,
+        fresh: Controls,
+    ) -> Result<()> {
+        ensure!(
+            self.native && before.buttons == fresh.buttons && fresh.resolve(name)?.is_some(),
+            "button changed"
+        );
+        self.inputs += 1;
+        Ok(())
+    }
+
     fn routine_scope(&self) -> Option<String> {
         Some(
             if self.changed_scope && self.observations >= 2 {
@@ -116,6 +134,8 @@ impl Window for Fake {
                 10,
             )],
             expected_visible: self.inputs >= 2 && expected == Some("Success"),
+            #[cfg(target_os = "macos")]
+            scene: None,
         };
         if self.first_press.is_some() && self.inputs == 0 {
             result.buttons.push(("Finish".into(), 60, 15));
@@ -400,7 +420,7 @@ async fn small_delta_is_verification_only_and_can_request_full_context() {
         .decide(
             &opts,
             &after,
-            &[],
+            &[] as &[Action],
             &Controls::default(),
             true,
             Some(&before),
@@ -412,7 +432,7 @@ async fn small_delta_is_verification_only_and_can_request_full_context() {
         .decide(
             &opts,
             &after,
-            &[],
+            &[] as &[Action],
             &Controls::default(),
             true,
             Some(&before)
@@ -560,6 +580,38 @@ async fn exact_commands_need_no_host_and_preview_without_capturing() {
         opts.execute = true;
         session(&opts, &mut window, &b"yes\n"[..]).await.unwrap();
         assert_eq!((window.observations, window.inputs), (2, 1));
+    }
+}
+
+#[tokio::test]
+async fn native_text_and_local_plans_take_no_frames_and_require_each_approval() {
+    let (port, calls) = host(vec!["[1]"]).await;
+    let mut fake = Fake {
+        native: true,
+        ..Default::default()
+    };
+    let opts = Options {
+        port: Some(port),
+        ..options()
+    };
+    session(&opts, &mut fake, &b"yes\n"[..]).await.unwrap();
+    assert_eq!((fake.observations, fake.inputs), (0, 1));
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    for (answer, count) in [("yes\nyes\n", 2), ("yes\nno\n", 1), ("no\n", 0)] {
+        let mut fake = Fake {
+            native: true,
+            ..Default::default()
+        };
+        let opts = Options {
+            goal: "click Next then click Finish".into(),
+            max_steps: 2,
+            expect: Some("Success".into()),
+            local_only: true,
+            ..options()
+        };
+        let result = session(&opts, &mut fake, answer.as_bytes()).await;
+        assert_eq!(result.is_ok(), count == 2);
+        assert_eq!((fake.observations, fake.inputs), (0, count));
     }
 }
 
@@ -751,7 +803,10 @@ async fn named_actions_can_fall_back_to_visual_verification_but_never_more_input
             local_only,
             ..options()
         };
-        let mut window = Fake::default();
+        let mut window = Fake {
+            native: true,
+            ..Default::default()
+        };
         assert_eq!(
             session(&opts, &mut window, &b"yes\nyes\n"[..])
                 .await
