@@ -161,6 +161,7 @@ fn should_emit(
 #[derive(Clone, Copy)]
 pub(super) enum Scope {
     Application,
+    Window,
     LiveWindow,
 }
 
@@ -172,14 +173,24 @@ impl Scope {
     }
 }
 
+// AX can vend different CF wrappers for the same remote object across
+// AXChildren / AXRows / AXVisibleChildren. Retain the identity for one walk,
+// using CFHash + CFEqual so two *different* same-label buttons stay distinct.
+#[derive(PartialEq, Eq)]
+struct Identity(AXUIElement);
+impl std::hash::Hash for Identity {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // SAFETY: the retained AXUIElement is a live CF object.
+        state.write_usize(unsafe { core_foundation::base::CFHash(self.0.as_CFTypeRef()) } as usize);
+    }
+}
+
 struct Walk<'a> {
     scope: Scope,
     target: &'a UiTarget,
     options: UiSnapshotOptions,
     out: Vec<SemanticElement>,
-    path: HashSet<usize>,
-    emitted: HashSet<usize>,
-    visited: usize,
+    seen: HashSet<Identity>,
     chars: usize,
     partial_reason: Option<UiPartialReason>,
     web: WebRichness,
@@ -197,9 +208,7 @@ impl<'a> Walk<'a> {
             target,
             options,
             out: Vec::new(),
-            path: HashSet::new(),
-            emitted: HashSet::new(),
-            visited: 0,
+            seen: HashSet::new(),
             chars: 0,
             partial_reason: None,
             web: WebRichness::default(),
@@ -229,7 +238,7 @@ impl<'a> Walk<'a> {
             self.stop(UiPartialReason::Deadline);
             return;
         }
-        if self.visited >= MAX_VISITED_NODES {
+        if self.seen.len() >= MAX_VISITED_NODES {
             self.stop(UiPartialReason::ProviderPartial);
             return;
         }
@@ -238,11 +247,9 @@ impl<'a> Walk<'a> {
             return;
         }
 
-        let identity = element.as_concrete_TypeRef() as usize;
-        if !self.path.insert(identity) {
+        if !self.seen.insert(Identity(element.clone())) {
             return;
         }
-        self.visited += 1;
 
         let scope = AttributeBatch::read(element, SCOPE_ATTRIBUTES);
         let role = scope.text("AXRole");
@@ -250,7 +257,6 @@ impl<'a> Walk<'a> {
             || scope.flag("AXHidden") == Some(true)
             || scope.flag("AXMinimized") == Some(true)
         {
-            self.path.remove(&identity);
             return;
         }
 
@@ -263,7 +269,6 @@ impl<'a> Walk<'a> {
         };
         if let (Some(expected), Some(actual)) = (self.target.window_id, window_id) {
             if expected != u64::from(actual) {
-                self.path.remove(&identity);
                 return;
             }
         }
@@ -297,7 +302,6 @@ impl<'a> Walk<'a> {
             (Some(clip), Some(rect))
                 if rect.2 >= 1.0 && rect.3 >= 1.0 && !rects_intersect(rect, clip)
         ) {
-            self.path.remove(&identity);
             return;
         }
         let in_web = in_web || role == "AXWebArea";
@@ -357,9 +361,7 @@ impl<'a> Walk<'a> {
             || !description.is_empty()
             || !matches!(&value, UiNodeValue::Absent);
 
-        if should_emit(self.options.mode, actionable, content, scrollable)
-            && self.emitted.insert(identity)
-        {
+        if should_emit(self.options.mode, actionable, content, scrollable) {
             let checked = if !secure
                 && matches!(role.as_str(), "AXCheckBox" | "AXRadioButton" | "AXSwitch")
             {
@@ -410,7 +412,6 @@ impl<'a> Walk<'a> {
                 }
             }
         }
-        self.path.remove(&identity);
     }
 }
 
@@ -454,7 +455,32 @@ pub(super) fn read_snapshot(
     // A cold provider gets a bounded wait for non-empty descendants and a
     // stable richness plateau; this path never invokes a screenshot fallback.
     let web_capable = enable_web_accessibility(&app);
-    let mut walk = Walk::run(&app, target, options, scope);
+    let window;
+    let root = if matches!(scope, Scope::Window) {
+        let id = target
+            .window_id
+            .and_then(|id| u32::try_from(id).ok())
+            .filter(|id| *id != 0)
+            .ok_or_else(|| {
+                UiReadError::new(
+                    UiReadErrorKind::TargetNotFound,
+                    "no identifiable native window",
+                )
+            })?;
+        window = super::target::app_windows(&app, options.deadline)?
+            .into_iter()
+            .find(|w| ax_window_id(w) == Some(id))
+            .ok_or_else(|| {
+                UiReadError::new(
+                    UiReadErrorKind::TargetNotFound,
+                    "selected window disappeared",
+                )
+            })?;
+        &window
+    } else {
+        &app
+    };
+    let mut walk = Walk::run(root, target, options, scope);
     if web_capable && !walk.web.is_materialized() && walk.partial_reason.is_none() {
         let materialize_deadline =
             std::cmp::min(options.deadline, Instant::now() + WEB_MATERIALIZE_BUDGET);
@@ -467,7 +493,7 @@ pub(super) fn read_snapshot(
                 break;
             }
             let _ = enable_web_accessibility(&app);
-            let retry = Walk::run(&app, target, options, scope);
+            let retry = Walk::run(root, target, options, scope);
             if retry.partial_reason.is_some() {
                 walk = retry;
                 break;

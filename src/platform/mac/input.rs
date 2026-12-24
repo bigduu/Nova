@@ -181,6 +181,28 @@ pub fn left_click_at(x: f64, y: f64, target: InputTarget) -> Result<()> {
     )
 }
 
+/// Validate the live receiver *after* hover has settled, right before mouse-down.
+pub(crate) fn click_verified_label(point: (f64, f64), verify: impl FnOnce() -> bool) -> Result<()> {
+    let target = InputTarget::Global;
+    arrive_at(point.0, point.1, target)?;
+    let (x, y) = cursor_position()?;
+    if (point.0 - x).hypot(point.1 - y) > 2. || !verify() {
+        return Err(NovaError::Input("label moved or foreground changed".into()));
+    }
+    press_release(
+        CGEventType::LeftMouseDown,
+        CGEventType::LeftMouseUp,
+        CGMouseButton::Left,
+        CGPoint {
+            x: point.0,
+            y: point.1,
+        },
+        target,
+        1,
+        CueKind::LeftClick,
+    )
+}
+
 /// Right click at specific coordinates, delivered to `target`.
 pub fn right_click_at(x: f64, y: f64, target: InputTarget) -> Result<()> {
     let pos = CGPoint { x, y };

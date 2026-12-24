@@ -482,6 +482,10 @@ pub trait ElementHandle: std::fmt::Debug + Send {
     fn prepare_for_action(&self, _deadline: std::time::Instant) -> Result<(), String> {
         Ok(())
     }
+    /// A strict locator must never be retried through a pointer event.
+    fn allows_pointer_fallback(&self) -> bool {
+        true
+    }
     /// Perform this element's click-like action. Returns the action name
     /// performed (e.g. `"AXPress"`), or an error if nothing in the element's
     /// subtree/ancestry exposes one.
@@ -536,6 +540,19 @@ pub trait UiTree: Send + Sync {
         target: &UiTarget,
         options: UiSnapshotOptions,
     ) -> Result<UiSnapshot, UiReadError>;
+
+    /// Restrict discovery to the selected native window subtree. Do not
+    /// silently broaden a scoped request to the whole application.
+    fn read_window_snapshot(
+        &self,
+        _target: &UiTarget,
+        _options: UiSnapshotOptions,
+    ) -> Result<UiSnapshot, UiReadError> {
+        Err(UiReadError::new(
+            UiReadErrorKind::UnsupportedPlatform,
+            "target=window requires macOS",
+        ))
+    }
 
     /// Discover actionable elements for `pid`, clipped to `clip` (a
     /// global-logical rect) when given. Empty when Accessibility permission

@@ -1,4 +1,4 @@
-//! Nova.app's coordinate-input feedback. AppKit stays on its existing main
+//! Nova.app's control and pointer feedback. AppKit stays on its existing main
 //! thread; input workers replace one latest cue and never wait for the UI.
 
 use objc2::rc::Retained;
@@ -31,6 +31,8 @@ pub(crate) enum CueKind {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Drawing {
+    button_size: Option<(f64, f64)>,
+    opacity: u8,
     point: (f64, f64),
     kind: CueKind,
 }
@@ -45,7 +47,7 @@ struct Cue {
 struct CueState {
     enabled: bool,
     latest: Option<Cue>,
-    pending: Option<(f64, f64)>,
+    pending: Option<Drawing>,
 }
 
 impl CueState {
@@ -64,21 +66,36 @@ impl CueState {
     fn publish(&mut self, point: (f64, f64), kind: CueKind, at: Instant) {
         if self.enabled && !SUPPRESSED.get() && point.0.is_finite() && point.1.is_finite() {
             self.latest = Some(Cue {
-                drawing: Drawing { point, kind },
+                drawing: Drawing {
+                    point,
+                    kind,
+                    button_size: None,
+                    opacity: 10,
+                },
                 at,
             });
         }
     }
 
     fn drawing(&mut self, now: Instant) -> Option<Drawing> {
-        if let Some(point) = self.pending {
-            return Some(Drawing {
-                point,
-                kind: CueKind::Move,
-            });
+        if self.pending.is_some() {
+            return self.pending;
         }
         let cue = self.latest?;
         let age = now.saturating_duration_since(cue.at);
+        if cue.drawing.button_size.is_some() {
+            // The pending outline is static. Fade only on successful dispatch,
+            // at most ten redraws and never a pointer over the button text.
+            let opacity = 10u8.saturating_sub((age.as_millis() / 28).min(10) as u8);
+            if opacity == 0 {
+                self.latest = None;
+                return None;
+            }
+            return Some(Drawing {
+                opacity,
+                ..cue.drawing
+            });
+        }
         if age >= IDLE {
             self.latest = None;
             return None;
@@ -97,10 +114,52 @@ impl CueState {
 /// A non-interactive preview. It never moves the system mouse.
 pub fn proposal(point: Option<(f64, f64)>) {
     if let Ok(mut state) = mailbox().lock() {
-        state.pending = point.filter(|p| state.enabled && p.0.is_finite() && p.1.is_finite());
+        state.pending = point
+            .filter(|p| state.enabled && p.0.is_finite() && p.1.is_finite())
+            .map(|point| Drawing {
+                point,
+                kind: CueKind::Move,
+                button_size: None,
+                opacity: 10,
+            });
         state.latest = None;
     }
 }
+/// Outline a single verified control. Bound the transparent panel's backing
+/// store even if an accessibility provider reports an implausibly large frame.
+pub fn propose_button(bounds: crate::platform::UiBounds) {
+    if let Ok(mut state) = mailbox().lock() {
+        state.latest = None;
+        state.pending = state.enabled.then(|| button_drawing(bounds)).flatten();
+    }
+}
+
+pub fn confirmed_button(bounds: crate::platform::UiBounds) {
+    if let Ok(mut state) = mailbox().lock() {
+        if state.enabled && !SUPPRESSED.get() {
+            state.pending = None;
+            state.latest = button_drawing(bounds).map(|drawing| Cue {
+                drawing,
+                at: Instant::now(),
+            });
+        }
+    }
+}
+
+fn button_drawing(bounds: crate::platform::UiBounds) -> Option<Drawing> {
+    let point = bounds.center();
+    (point.0.is_finite()
+        && point.1.is_finite()
+        && (1.0..=1600.).contains(&bounds.width)
+        && (1.0..=600.).contains(&bounds.height))
+    .then_some(Drawing {
+        point,
+        kind: CueKind::Move,
+        button_size: Some((bounds.width, bounds.height)),
+        opacity: 10,
+    })
+}
+
 pub(crate) fn enabled() -> bool {
     mailbox().lock().is_ok_and(|s| s.enabled)
 }
@@ -186,11 +245,29 @@ define_class!(
             NSColor::clearColor().set();
             NSRectFillUsingOperation(rect, NSCompositingOperation::Copy);
             if let Some(drawing) = self.ivars().get() {
-                draw_cursor(drawing.kind);
+                if let Some(size) = drawing.button_size {
+                    draw_button(size, f64::from(drawing.opacity)/10.);
+                } else {
+                    draw_cursor(drawing.kind);
+                }
             }
         }
     }
 );
+
+fn draw_button((width, height): (f64, f64), opacity: f64) {
+    let frame = NSRect::new(NSPoint::new(3., 3.), NSSize::new(width + 6., height + 6.));
+    let radius = (height * 0.32).clamp(4., 12.);
+    let outline = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(frame, radius, radius);
+    NSColor::blackColor()
+        .colorWithAlphaComponent(0.42 * opacity)
+        .set();
+    outline.setLineWidth(4.);
+    outline.stroke();
+    NSColor::colorWithSRGBRed_green_blue_alpha(0.10, 0.78, 0.57, opacity).set();
+    outline.setLineWidth(2.);
+    outline.stroke();
+}
 
 fn path(points: &[(f64, f64)]) -> Retained<NSBezierPath> {
     let path = NSBezierPath::bezierPath();
@@ -317,14 +394,28 @@ impl CursorOverlay {
         if let Some(cue) = drawing {
             // mainScreen follows keyboard focus, whereas screens[0] is the
             // primary origin. Re-read it because display layouts can change.
-            let origin = NSScreen::screens(self.view.mtm())
+            let frame = NSScreen::screens(self.view.mtm())
                 .firstObject()
                 .and_then(|screen| {
                     let frame = screen.frame();
-                    panel_origin(cue.point, frame.origin.y + frame.size.height)
+                    let top = frame.origin.y + frame.size.height;
+                    let (x, y, w, h) = if let Some((w, h)) = cue.button_size {
+                        (
+                            cue.point.0 - w / 2. - 6.,
+                            top - cue.point.1 - h / 2. - 6.,
+                            w + 12.,
+                            h + 12.,
+                        )
+                    } else {
+                        let (x, y) = panel_origin(cue.point, top)?;
+                        (x, y, SIZE.0, SIZE.1)
+                    };
+                    Some(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)))
                 });
-            if let Some((x, y)) = origin {
-                self.panel.setFrameOrigin(NSPoint::new(x, y));
+            if let Some(frame) = frame {
+                if frame != self.panel.frame() {
+                    self.panel.setFrame_display(frame, false);
+                }
             } else {
                 drawing = None;
             }
@@ -375,11 +466,47 @@ mod tests {
     fn preview_persists_until_cancel_or_dispatch() {
         let mut state = CueState::default();
         state.start();
-        state.pending = Some((-12.0, 30.0));
+        state.pending = button_drawing(crate::platform::UiBounds {
+            x: -62.,
+            y: 10.,
+            width: 100.,
+            height: 40.,
+        });
+        assert_eq!(state.pending.unwrap().button_size, Some((100., 40.)));
         let now = Instant::now();
         assert_eq!(state.drawing(now + IDLE).unwrap().point, (-12.0, 30.0));
         state.stop();
         assert!(state.drawing(now).is_none());
+    }
+
+    #[test]
+    fn button_confirmation_fades_without_falling_back_to_an_arrow() {
+        let now = Instant::now();
+        let mut state = CueState::default();
+        state.start();
+        let rect = crate::platform::UiBounds {
+            x: 5.,
+            y: 2.,
+            width: 64.,
+            height: 24.,
+        };
+        let drawing = button_drawing(rect).unwrap();
+        state.latest = Some(Cue { drawing, at: now });
+        assert_eq!(state.drawing(now).unwrap().opacity, 10);
+        assert_eq!(
+            state
+                .drawing(now + Duration::from_millis(140))
+                .unwrap()
+                .opacity,
+            5
+        );
+        assert!(state.drawing(now + Duration::from_millis(280)).is_none());
+        assert!(state.latest.is_none());
+        assert!(button_drawing(crate::platform::UiBounds {
+            width: f64::INFINITY,
+            ..rect
+        })
+        .is_none());
     }
 
     #[test]
