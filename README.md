@@ -591,24 +591,7 @@ release and manages the host executable separately from a global CLI install.
 Older hosts can keep their existing Nova installation until the host updates.
 The macOS managed MCP service still requires a separate Nova.app installation.
 
-```sh
-npm install --global @bigduu/nova@latest
-nova --version
-nova live
-```
-
-An MCP client that cannot answer an install prompt should call `npx` with `-y`:
-
-```json
-{
-  "mcpServers": {
-    "nova": { "command": "npx", "args": ["-y", "@bigduu/nova"] }
-  }
-}
-```
-
-The macOS binary is ad-hoc signed, not notarized. Windows binaries
-are not Authenticode-signed, so SmartScreen may warn on first run.
+Follow the [installation steps](#install), then run `nova live`. If your MCP client cannot answer installation prompts, use `npx -y` as shown in the [MCP configuration](#use-it-from-an-mcp-client).
 
 **Manual download:** download the matching `.sha256` file from the same release
 and verify the archive before extracting it. On macOS:
