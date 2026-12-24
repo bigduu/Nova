@@ -366,6 +366,22 @@ pub fn launched(name: &str, bundle: Option<&str>) -> Result<UiTarget> {
     Ok(target)
 }
 
+/// AX headings often put the query in localized quotes. A previous, longer
+/// query must not authorize the current result just because it shares a prefix.
+pub(crate) fn matches_query(label: &str, query: &str) -> bool {
+    let label = label.to_lowercase();
+    let query = query.to_lowercase();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    !query.is_empty()
+        && label.match_indices(&query).any(|(start, matched)| {
+            !label[..start].chars().next_back().is_some_and(word)
+                && !label[start + matched.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(word)
+        })
+}
+
 /// OCR supplies a candidate. Require the actual title leaf of a link in a
 /// query-labelled list, never a nearby action, control or search-field echo.
 pub fn result_hit(t: &UiTarget, q: &str, title: &str, point: (f64, f64)) -> Result<AxHandle> {
@@ -401,7 +417,7 @@ pub fn result_hit(t: &UiTarget, q: &str, title: &str, point: (f64, f64)) -> Resu
             );
         } else if linked
             && matches!(role.as_str(), "AXList" | "AXTable" | "AXOutline")
-            && label.to_lowercase().contains(&q.to_lowercase())
+            && matches_query(&label, q)
         {
             ensure!(owned(t, &item), "result list changed");
             return Ok(hit);
@@ -429,6 +445,22 @@ pub fn left_results(t: &UiTarget, q: &str, title: &str, point: (f64, f64)) -> Re
     let scene = read(&fresh)?;
     Ok(!scene.snapshot.nodes.iter().any(|n| {
         matches!(n.node.role.as_str(), "AXList" | "AXTable" | "AXOutline")
-            && n.node.name.to_lowercase().contains(&q.to_lowercase())
+            && matches_query(&n.node.name, q)
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_query;
+
+    #[test]
+    fn search_headings_require_the_whole_query_in_any_locale() {
+        assert!(matches_query("Search Results for “Foo Bar”", "foo bar"));
+        assert!(matches_query("“竹子”的搜索结果", "竹子"));
+        assert!(matches_query("「竹子」的搜尋結果", "竹子"));
+        assert!(!matches_query("“竹子”的搜索结果", "竹"));
+        for old in ["foobar", "barfoo", "foo_bar", "foo2"] {
+            assert!(!matches_query(&format!("Results for “{old}”"), "foo"));
+        }
+    }
 }

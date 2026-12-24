@@ -3026,7 +3026,7 @@ impl NovaServer {
 
     #[tool(
         name = "open_application",
-        description = "Nova desktop preset (nova_desktop) open_application. For open plus a fixed task prefer desktop_task on macOS. Otherwise launch or focus an application by name (e.g., \"Safari\", \"Slack\"). After opening, inspect the target window before dependent actions."
+        description = "Nova desktop preset (nova_desktop) open_application. Launch or focus an application by name (e.g., \"Safari\", \"Slack\"). Use for a standalone launch. Inspect the target window before dependent actions."
     )]
     #[tracing::instrument(skip_all, fields(app = %p.app), level = "info")]
     async fn open_application(
@@ -4867,6 +4867,13 @@ mod tests {
         assert!(NOVA_INSTRUCTIONS.contains("query `nova_desktop`"));
         for tool in NovaServer::tool_router().list_all() {
             let description = tool.description.as_deref().unwrap_or_default();
+            // The preset identifies the bundled task alias by this literal marker.
+            assert_eq!(
+                description.contains("desktop_task"),
+                tool.name.as_ref() == "desktop_task",
+                "incorrect desktop_task discovery marker for {}",
+                tool.name
+            );
             if matches!(
                 tool.name.as_ref(),
                 "open_application" | "ax_focus" | "type_text" | "key_combo" | "ocr" | "left_click"

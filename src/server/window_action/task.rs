@@ -5,6 +5,7 @@ use super::{ax, capture, labels, locator, response, search, sequence, NovaServer
 use crate::platform::{self, UiTarget};
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -135,18 +136,24 @@ fn snapshot(t: &UiTarget, cancel: &CancellationToken, searching: bool) -> Result
     }
 }
 
-fn evidence<'a>(nodes: impl Iterator<Item = &'a platform::UiNode>, query: &str) -> bool {
-    let term = query.to_lowercase();
+fn result_text<'a>(
+    nodes: impl Iterator<Item = &'a platform::UiNode>,
+) -> impl Iterator<Item = &'a str> {
     nodes
         .filter(|n| {
             !matches!(n.role.as_str(), "AXTextField" | "AXTextArea" | "AXComboBox")
                 && !n.value.is_redacted()
         })
-        .any(|n| {
-            [n.name.as_str(), n.value.as_filter_text()]
-                .iter()
-                .any(|v| v.to_lowercase().contains(&term))
-        })
+        .flat_map(|n| [n.name.as_str(), n.value.as_filter_text()])
+        .filter(|text| !text.is_empty())
+}
+
+fn evidence<'a>(
+    nodes: impl Iterator<Item = &'a platform::UiNode>,
+    query: &str,
+    prior: &HashSet<&str>,
+) -> bool {
+    result_text(nodes).any(|text| !prior.contains(text) && ax::matches_query(text, query))
 }
 
 fn queries(
@@ -158,6 +165,13 @@ fn queries(
     for (i, q) in terms.into_iter().enumerate() {
         let scene = snapshot(&t, cancel, true)?;
         let before = labels(&scene);
+        // A stable sidebar or old result can already mention the next term.
+        // Require fresh evidence on a query change, but allow repeat searches.
+        let prior = if scene.search_value()? == q {
+            HashSet::new()
+        } else {
+            result_text(scene.snapshot.nodes.iter().map(|n| &n.node)).collect()
+        };
         search(&t, &scene, &q, cancel).with_context(|| format!("search {} interrupted", i + 1))?;
         let until = Instant::now() + Duration::from_secs(3);
         std::thread::sleep(Duration::from_millis(240));
@@ -176,7 +190,7 @@ fn queries(
             let lines = labels(&next);
             // The editable field echo alone is not evidence of new results.
             if previous.as_ref() == Some(&lines)
-                && evidence(next.snapshot.nodes.iter().map(|n| &n.node), &q)
+                && evidence(next.snapshot.nodes.iter().map(|n| &n.node), &q, &prior)
                 && next.search_value()? == q
                 && ax::current(&fresh, true)
             {
@@ -372,7 +386,7 @@ mod tests {
         ));
     }
     #[test]
-    fn field_echo_or_redacted_text_cannot_confirm_a_search() {
+    fn field_echo_stale_results_or_redacted_text_cannot_confirm_a_search() {
         let mut n = platform::UiNode {
             role: "AXTextField".into(),
             name: "Search".into(),
@@ -384,12 +398,19 @@ mod tests {
             depth: 0,
             actionable: false,
         };
-        assert!(!evidence([&n].into_iter(), "orchid"));
+        let empty = HashSet::new();
+        assert!(!evidence([&n].into_iter(), "orchid", &empty));
         n.role = "AXStaticText".into();
-        assert!(evidence([&n].into_iter(), "orchid"));
+        assert!(evidence([&n].into_iter(), "orchid", &empty));
+        let prior = HashSet::from(["Orchid"]);
+        assert!(!evidence([&n].into_iter(), "orchid", &prior));
+        n.name = "Results for “Orchid”".into();
+        assert!(evidence([&n].into_iter(), "orchid", &prior));
+        n.name = "Results for “foobar”".into();
+        assert!(!evidence([&n].into_iter(), "foo", &empty));
         n.name = "Orchid".into();
         n.value = platform::UiNodeValue::Redacted;
-        assert!(!evidence([&n].into_iter(), "orchid"));
+        assert!(!evidence([&n].into_iter(), "orchid", &empty));
     }
     #[test]
     fn fixed_plans_preserve_order_and_repetitions() {
