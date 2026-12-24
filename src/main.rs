@@ -210,14 +210,6 @@ enum Commands {
         #[command(subcommand)]
         command: ChromeHostCommand,
     },
-
-    /// Run the pinned official Chrome DevTools MCP server over transparent
-    /// stdio, with Nova's privacy-oriented defaults.
-    ///
-    /// Requires npm and Node.js ^20.19.0, ^22.12.0, or >=23. Use current stable
-    /// Chrome; URL allow patterns require Chrome 149+, and WebMCP requires
-    /// Chrome 150+.
-    ChromeDevtools(nova::chrome_devtools::ChromeDevtoolsArgs),
 }
 
 #[cfg(windows)]
@@ -283,14 +275,6 @@ fn main() -> Result<()> {
 
     if let Some(Commands::Models { command }) = cli.command.as_ref() {
         return models::run(command);
-    }
-
-    // The sidecar code path does not call Nova's desktop APIs: dispatch it
-    // before CoreGraphics, UI Automation, or permission diagnostics. This
-    // keeps those APIs out of the launcher path, but macOS ultimately decides
-    // responsible-process and TCC attribution for the processes involved.
-    if let Some(Commands::ChromeDevtools(options)) = cli.command.as_ref() {
-        return nova::chrome_devtools::run(options);
     }
 
     // Setup/status never initializes desktop APIs, launches Nova.app, or
@@ -1385,47 +1369,6 @@ mod cli_tests {
         let http = Cli::try_parse_from(["nova", "--http", "--addr", "127.0.0.1:3210"]).unwrap();
         assert!(http.http);
         assert_eq!(http.addr, "127.0.0.1:3210");
-        assert!(matches!(
-            Cli::try_parse_from(["nova", "chrome-devtools"])
-                .unwrap()
-                .command,
-            Some(Commands::ChromeDevtools(_))
-        ));
-    }
-
-    #[test]
-    fn devtools_cli_distinguishes_default_profile_and_literal_endpoint_inputs() {
-        let Some(Commands::ChromeDevtools(defaults)) =
-            Cli::try_parse_from(["nova", "chrome-devtools"])
-                .unwrap()
-                .command
-        else {
-            panic!("missing DevTools subcommand");
-        };
-        assert!(defaults.profile.is_none());
-        assert!(defaults.browser_url.is_none() && defaults.ws_endpoint.is_none());
-        let Some(Commands::ChromeDevtools(explicit)) =
-            Cli::try_parse_from(["nova", "chrome-devtools", "--profile", "isolated"])
-                .unwrap()
-                .command
-        else {
-            panic!("missing DevTools subcommand");
-        };
-        assert_eq!(
-            explicit.profile,
-            Some(nova::chrome_devtools::ChromeProfile::Isolated)
-        );
-        // URLs remain raw strings in Clap. The pre-spawn policy reports fixed
-        // errors instead of a value parser reflecting credential-bearing input.
-        let raw = "http://private:secret@127.0.0.1:9222";
-        let Some(Commands::ChromeDevtools(endpoint)) =
-            Cli::try_parse_from(["nova", "chrome-devtools", "--browser-url", raw])
-                .unwrap()
-                .command
-        else {
-            panic!("missing DevTools subcommand");
-        };
-        assert!(endpoint.profile.is_none());
-        assert_eq!(endpoint.browser_url.as_deref(), Some(raw));
+        assert!(Cli::try_parse_from(["nova", "chrome-devtools"]).is_err());
     }
 }

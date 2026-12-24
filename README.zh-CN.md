@@ -21,21 +21,15 @@ Mac 也可以用 `brew install bigduu/tap/nova` 安装。桌面操作会影响�
 
 ## 快速开始
 
-**先在终端预览。** 下面的指令会在本地匹配，显示打开 Chrome 的计划后退出，浏览器不会启动。
-
-```sh
-nova live "打开 Chrome"
-```
-
-需要实际启动时，运行 `nova live --execute "打开 Chrome"` 并在终端确认。想用桌面悬浮球，可以运行 `nova settings` 选择模型，再运行 `nova live`。
-
-**试试图中的任务。** 选一个按钮名称唯一的测试窗口，把「演示」「开始」「已就绪」换成实际的窗口标题、按钮名称和预期状态。先预览，确认目标后再加上 `--execute` 并按提示批准。
+**在终端预览图中的任务。** 选一个按钮名称唯一的测试窗口，把「演示」「开始」「已就绪」换成实际的窗口标题、按钮名称和预期状态。先预览，确认目标后再加上 `--execute` 并按提示批准。
 
 ```sh
 nova live --window "演示" --local-only --expect "已就绪" "点击 开始"
 ```
 
 `--local-only` 让任务留在本机。使用模型时，即使只预览，也可能向配置的模型服务发送按钮名称或窗口截图。
+
+想用桌面悬浮球，可以运行 `nova settings` 选择模型，再运行 `nova live`。
 
 ## 在 MCP 客户端中使用
 
@@ -59,13 +53,7 @@ nova live --window "演示" --local-only --expect "已就绪" "点击 开始"
 
 优先用 `ax_read` 查找控件，再用 `ax_activate` 操作。每次尝试激活后，快照就会失效。再次操作前需要重新读取。无障碍信息不足时再考虑 OCR 或截图。
 
-## 浏览器操作实录
-
-![Nova 逐项确认三条发布检查项，生成摘要并读取最终状态。](docs/demos/browser-checklist-zh.gif)
-
-Nova 0.3.7 通过 Chrome DevTools MCP 1.8.0 在独立的 Chromium 窗口中操作[本地演示页](docs/demos/fixture.html)。录屏展示真实的导航、点击和状态核对。测试结果和发布内容均为示例数据。
-
-[静态图](docs/demos/browser-checklist-zh.png) · [录制脚本](docs/demos/record-browser.mjs) · [MCP 调用记录](docs/demos/browser-evidence.json)
+**在 Bamboo 或 Bodhi 中使用时**，网页任务优先使用内置的 `browser` 工具。桌面应用、系统对话框和浏览器窗口控件交给 Nova。内置浏览器不可用时，先征得用户同意再打开外部浏览器。
 
 ## macOS 桌面操作实测
 
@@ -513,7 +501,7 @@ macOS 上产物是 `target/release/nova`，Windows 上是 `target/release/nova.e
 
 | 途径 | 能用到什么 |
 | --- | --- |
-| [已发布的 v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0)（Homebrew 和 release 压缩包） | 截图、`zoom_region`、OCR、编号标记与 `click_mark`、鼠标键盘输入、含 `ax_read` / `read_ui` / `ax_activate` 的 AX/UIA 操作、`inspect_app`、托管的 `nova mcp`、Nova.app 开发预览版、可选 Chrome DevTools 旁路服务、需逐页配对的 [Chrome 桥](chrome/README.md)、窗口/应用、剪贴板、`batch_actions`（64 步上限 + 结构化失败）、`wait`。 |
+| [已发布的 v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0)（Homebrew 和 release 压缩包） | 截图、`zoom_region`、OCR、编号标记与 `click_mark`、鼠标键盘输入、含 `ax_read` / `read_ui` / `ax_activate` 的 AX/UIA 操作、`inspect_app`、托管的 `nova mcp`、Nova.app 开发预览版、需逐页配对的 [Chrome 桥](chrome/README.md)、窗口/应用、剪贴板、`batch_actions`（64 步上限 + 结构化失败）、`wait`。 |
 | [v0.3.8](https://github.com/bigduu/Nova/releases/tag/v0.3.8) | Nova Live、CLI 和 Bamboo 使用同一个 npm 包。 |
 | [v0.3.7](https://github.com/bigduu/Nova/releases/tag/v0.3.7) | 运行 `nova live` 打开悬浮球，附带任务时在终端预览。保留 `nova overlay`。 |
 | [v0.3.6](https://github.com/bigduu/Nova/releases/tag/v0.3.6) | 发布 Linux x64 和 ARM64 桌面版，支持原生模型中心、悬浮球、X11、Wayland 屏幕共享与无障碍操作。 |
@@ -528,7 +516,7 @@ Nova.app 仍是**开发预览版**（ad-hoc 签名，未公证）。菜单栏状
 </details>
 
 <details>
-<summary>Codex、Claude Code、桌面权限与浏览器工具</summary>
+<summary>Codex、Claude Code、桌面权限与可选的网页配对</summary>
 
 下面的配置都使用**直连 stdio**（不带参数），v0.3.0 发布版和 `master` 构建都适用。把路径
 换成你自己 `which nova` 的输出、解压出的二进制或 `target/release/nova`。图形界面客户端不一定
@@ -619,123 +607,6 @@ Windows 和 Linux 构建提供普通的 stdio MCP。macOS 上 `mcp` 只会连接
 回收尚未完成的阻塞 stdin 读取。它并不会让 `connect_stdio` 库函数在常驻或嵌入式运行时中的
 stdin 变得可取消。
 
-### Nova 内置 Chromium 扩展
-
-在 macOS 上，启动 Nova.app，再运行 `nova browser open`。Nova 会在独立临时
-配置中打开已安装的 Chrome for Testing 或 Chromium，并自动加载内置扩展和
-Native Messaging 桥。打开目标网页后，在扩展中选择 **Use this tab**，然后确认
-Nova 发出的配对请求。[使用方式与验证步骤](chrome/README.md)
-
-### Chrome DevTools MCP sidecar
-
-如果需要更高级的 Chrome 页面自动化和调试，Nova 可以在桌面
-服务旁边启动官方的 [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp)。
-它是一个透明的 stdio 旁路服务，不是 Nova 内部的第二套浏览器实现。需要 npm/`npx`、Node.js
-`^20.19.0`、`^22.12.0` 或 `>=23`，以及当前稳定版（或更新）的 Chrome。Nova 把审阅过的上游包
-固定为 `chrome-devtools-mcp@1.8.0`。
-
-应用级集成应接受应用选择器（名称或 bundle ID），并在内部使用 `inspect_app` 发现机制。仅靠
-发现并不会授予 CDP 控制权；自动把应用路由到对应 provider 是另一项单独的集成工作。复制
-endpoint 和下面单独的 MCP 配置属于高级传输兼容用法。macOS 上：
-
-```json
-{
-  "mcpServers": {
-    "nova": {
-      "command": "/Applications/Nova.app/Contents/MacOS/nova",
-      "args": ["--connect"]
-    },
-    "nova-chrome-devtools": {
-      "command": "/Applications/Nova.app/Contents/MacOS/nova",
-      "args": ["chrome-devtools"]
-    }
-  }
-}
-```
-
-如果是从当前源码构建的独立二进制，就写它的绝对路径和 `["chrome-devtools"]`。已发布的
-如果图形界面客户端找不到 `npx`，在子命令后面加上
-`"--npx", "/absolute/path/to/npx"`。
-
-默认会启动一个全新的、临时的隔离 Chrome 配置文件。默认关闭使用统计、包更新检查和 CrUX URL
-查询，并屏蔽敏感的网络请求头。已附加的 DevTools 目标发出的请求可以用重复的
-`--allowed-url-pattern` 加以限制，例如：
-
-```json
-"args": [
-  "chrome-devtools",
-  "--allowed-url-pattern", "https://example.com/*",
-  "--allowed-url-pattern", "https://*.example.net/*"
-]
-```
-
-URL 允许规则需要 Chrome 149+。它只在 MCP 服务已附加时对 DevTools 目标生效，并不是完整的
-网络沙箱；如果需要完全的网络隔离，请按[上游安全策略](https://github.com/ChromeDevTools/chrome-devtools-mcp/security/policy)
-使用操作系统或虚拟机沙箱。
-
-如果要改用一个已经在运行、已登录的 Chrome 配置文件，先在 Chrome 里打开
-`chrome://inspect/#remote-debugging` 并启用远程调试，然后配置：
-
-```json
-"args": ["chrome-devtools", "--profile", "existing"]
-```
-
-自动连接需要 Chrome 144+。如果同时有多个 Chrome 配置文件在运行，Chrome 会选择它认为的默认
-配置文件；操作前请先选定并确认已连接的页面。
-
-> [!WARNING]
-> 现有配置文件模式可以查看并控制所选 Chrome 配置文件中所有打开的窗口，包括已登录的页面。
-> 只对可信的本地 MCP 客户端启用，用完后请关闭远程调试。
-
-内部调用方或高级用户可以连接一个明确选定、已经在运行的浏览器，而不依赖稳定版 Chrome 的默认
-配置文件：
-
-```sh
-nova chrome-devtools --browser-url http://127.0.0.1:9222
-nova chrome-devtools --ws-endpoint 'ws://[::1]:9222/devtools/browser/<id>'
-```
-
-只能使用一个 endpoint，且不能同时带 `--profile`（包括显式的 `isolated`）或 `--headless`。
-`--browser-url` 接受指向浏览器根路径的 HTTP(S) 地址，末尾 `/` 可选；`--ws-endpoint` 接受
-`/devtools/browser/<id>` 形式的 WS(S) 地址，其中 ID 只能包含字母、数字、连字符或下划线。两者
-都要求原始的字面量回环 IP 和显式端口 1–65535。主机名、缩写/整数/十六进制 IP、凭据、查询
-字符串和片段都会在启动 npx 之前被拒绝。Nova 原样转发所选地址，不额外添加 Chrome 启动参数，
-也没有自动连接回退。HTTPS/WSS 使用上游的证书校验。
-
-这些输入是**可信的本地 endpoint**，并不是网络隔离。固定版本的
-[Puppeteer HTTP 发现](https://github.com/puppeteer/puppeteer/blob/puppeteer-v25.8.0/packages/puppeteer-core/src/common/BrowserConnector.ts#L180-L195)
-会使用返回的 `webSocketDebuggerUrl`，其
-[WebSocket 传输会跟随重定向](https://github.com/puppeteer/puppeteer/blob/puppeteer-v25.8.0/packages/puppeteer-core/src/node/NodeWebSocketTransport.ts#L19-L29)。
-因此本地服务可以把连接引到其他地址。固定版本的
-[选项](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/chrome-devtools-mcp-v1.8.0/src/config/mcp-options.ts)
-和[归属清理逻辑](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/chrome-devtools-mcp-v1.8.0/src/browser.ts#L276-L300)
-区分了“附加”和“启动”：断开连接、stdin EOF 或 SIGTERM 时只会从附加的浏览器上分离，而上游
-自己启动的浏览器会被关闭。
-
-连接后先调用 `list_pages`，按预期的标题/URL 选择页面。每个针对页面的读取或操作都显式传入返回的
-`pageId`。例如有两个窗口，目标页面 ID 分别是 7 和 12：先 `take_snapshot({pageId: 7})`，再
-`fill({pageId: 7, uid: "<该快照里的输入框>", value: "example"})`；然后
-`take_snapshot({pageId: 12})`，再 `click({pageId: 12, uid: "<该快照里的按钮>"})`。页面关闭或
-变化后要重新获取页面 ID 和元素 UID；不要依赖当前聚焦的是哪个窗口。
-
-endpoint 必须提供**浏览器级 CDP**，覆盖应用的所有页面/窗口。WS 路径检查会排除仅渲染进程的
-`/devtools/page/...` socket，以及 Node/V8 主进程的 inspector WebSocket URL。仅凭 HTTP 根路径
-语法无法确认对外提供服务的到底是谁。上游官方支持的是 Chrome / Chrome for Testing；附加到
-Electron/CEF 属于实验性用法，在该运行时自己的窗口里实测读取和操作之前都视为未验证。MCP
-`tools/list` 成功本身并不能证明应用兼容。如果设置或连接失败，请检查所选应用支持的调试方式，
-并刷新其发现元数据后再重试这种传输。Bodhi 可以保持打开；Nova 的原生 AX 能力和单独配对的
-扩展能力仍然可用。
-
-使用 `--enable-webmcp` 可以暴露上游实验性的 WebMCP 工具。在隔离模式下，Nova 会添加 Chrome
-必需的 `--enable-features=WebMCP` 启动参数；对于现有配置文件或 endpoint，浏览器必须已经带着
-这个特性启动。WebMCP 需要 Chrome 150+。`--expose-network-headers` 和
-`--enable-performance-crux` 是需要显式开启的隐私选项。固定的 1.8.0 版本不支持
-`--disable-javascript-evaluation` 选项，所以 Nova 不会宣称支持或传递它。
-
-这个旁路服务和 Nova 可选的[安全 Chrome 桥](chrome/README.md)适用于不同的信任模型：DevTools
-MCP 功能全面，适合常规浏览器自动化、DOM/网络检查和性能调试；安全 Chrome 桥要求逐页显式配对，
-在需要按页面最小授权时更合适。浏览器自身界面、原生对话框和非网页界面仍然使用 Nova 的桌面工具。
-
 请使用解压出的 release 二进制或源码构建产物的绝对路径。Windows 上使用转义后的可执行文件路径，
 例如 `"C:\\absolute\\path\\nova.exe"`。下面的 AX 优先流程请使用源码构建产物。如果所在目录
 已经在 `PATH` 中，命令可以直接写 `"nova"`。
@@ -772,6 +643,13 @@ TextPattern 的控件没有值的回退。
 原生文本写入（`type_text`、`write_clipboard`、批量输入和 `ax_set_value`）不会在日志和确认信息
 里包含提交的文字。写入诊断只保留字符数/UTF-8 字节数和原生操作细节，不回显内容。显式读取，
 例如 `read_clipboard` 和 `ax_read`，仍会返回请求的内容。
+
+### macOS 网页配对（可选）
+
+仅在明确需要将网页与 Nova 配对时使用。启动 Nova.app 后运行 `nova browser open`，
+会在临时配置中打开 Chrome for Testing 或 Chromium，自动加载扩展和 Native Messaging 桥。
+在目标网页的扩展中选择 **Use this tab**，然后确认配对请求。
+启动 `nova mcp` 不会打开这个浏览器。[配对与验证步骤](chrome/README.md)
 
 </details>
 
@@ -903,10 +781,10 @@ unknown。
 检查确切的 `DevToolsActivePort` 文件。它不会扫描配置文件内容，也不会返回完整的参数或环境变量。
 即使操作系统参数列表里没有相应参数，以编程方式启用的端口也可以通过监听归属被发现。
 
-`browser_endpoint_available` 表示只读元数据的浏览器握手成功；它**并不**附加浏览器工具、授予
-授权，也不验证完整的 Chrome DevTools MCP 工具集。原生 `ax_read` 仍然使用辅助功能权限，结果会
-在需要该权限时注明。Node inspector endpoint、不兼容的 endpoint、过期证据和不完整的检查都会
-分别标明。没发现端口不能证明调试已关闭。某个应用能否启用调试、能否支持基于重启的改动，在针对
+`browser_endpoint_available` 仅表示只读元数据握手成功，不授予网页控制权限。
+原生 `ax_read` 仍然使用辅助功能权限，结果会在需要该权限时注明。
+Node inspector endpoint、不兼容的 endpoint、过期证据和不完整的检查都会分别标明。
+没发现端口不能证明调试已关闭。某个应用能否启用调试、能否支持基于重启的改动，在针对
 该应用验证之前都是未知的。
 
 发现过程不会启动、聚焦、退出或重启应用，不会请求权限，不会修改应用包或参数，也不会开启调试

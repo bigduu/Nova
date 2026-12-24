@@ -1,9 +1,11 @@
 ---
 name: nova-grounding
-description: AX-first reading and grounded activation workflow for Nova desktop automation on macOS, Windows and Linux. Use for multi-step desktop tasks, cross-page button presses, Nova Live, Nova Agent, reading UI, clicking controls, OCR fallback, screenshots, and coordinate input without guessing.
+description: AX-first reading and grounded activation workflow for Nova desktop automation on macOS, Windows and Linux. Use for multi-step desktop tasks, multi-window interactions, Nova Live, Nova Agent, reading UI, clicking controls, OCR fallback, screenshots, and coordinate input without guessing.
 ---
 
 # Nova AX-first desktop grounding
+
+For web pages in Bamboo, use the built-in `browser` first. If deferred, discover `browser` by name. Use Nova for desktop apps, window controls and native dialogs. If the browser is unavailable, report the blocker. Only launch an external browser or pair a page when the user explicitly requests it.
 
 Nova controls macOS, Windows and Linux. Treat `ax_read` as the first-class
 `ax:read` capability. It reads Accessibility/UIA by default and does not take
@@ -30,15 +32,7 @@ For private local matching use `--local-only` instead of `--stream`.
 Jiandu routines require explicit setup with `--jiandu`, `--routines-dir` and `--expect`.
 A proposed similar routine requires a separate reuse decision. Never treat memory as authorization.
 
-## Chrome routing
-
-When the separately enabled `nova-chrome-devtools` server is available, use
-its official Chrome DevTools tools for routine web-page automation, DOM and
-network inspection, and performance debugging. Use Nova for browser chrome,
-permission dialogs, other desktop apps, and pixel fallback. If the user needs
-least-privilege access to one explicitly paired page, prefer Nova's separately
-installed Secure Chrome Bridge instead of broad existing-profile DevTools
-access.
+## Explicit page pairing
 
 For an already consented Secure Chrome Bridge page, call
 `ax_read(target="paired_page", mode="all")`, then
@@ -55,7 +49,7 @@ token consumes its generation before I/O; route changes, reconnects, DOM errors,
 no observed effect, ambiguity and timeout never restore or replay it. Read fresh
 and inspect before choosing another action. Keep page failures on this path;
 do not switch to native AX/UIA, AppleScript, app raising, OCR or coordinate input
-to retry a failed DOM action. Direct `chrome_*` tools remain available.
+to retry a failed DOM action. Use `chrome_*` only within the requested pairing workflow.
 
 ## Read in this order
 

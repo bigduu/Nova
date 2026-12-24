@@ -257,37 +257,18 @@ grep -F 'nova-v${VERSION}-universal-apple-darwin.tar.gz' "$ROOT/packaging/plugin
 grep -E 'nova-v[0-9.]+-universal-apple-darwin\.tar\.gz' "$ROOT/packaging/homebrew/nova.rb" >/dev/null
 echo "Homebrew/npm/Bamboo CLI asset contract checks passed"
 
-# The broad Chrome debugging sidecar must remain an explicit opt-in, and it
-# must be routed through Nova's audited, pinned launcher rather than invoking
-# an independently mutable npm package directly from the plugin manifest.
+# Nova ships a single desktop server. Browser integrations are managed separately.
 python3 - "$ROOT/packaging/plugin/plugin.json" <<'PY'
 import json
 import pathlib
 import sys
 
 manifest = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-servers = {
-    server.get("id"): server
-    for server in manifest.get("provides", {}).get("mcp_servers", [])
-}
-sidecar = servers.get("nova-chrome-devtools")
-if sidecar is None:
-    raise SystemExit("plugin manifest omitted nova-chrome-devtools")
-if sidecar.get("enabled") is not False:
-    raise SystemExit("nova-chrome-devtools must remain disabled by default")
-transport = sidecar.get("transport", {})
-if transport != {
-    "type": "stdio",
-    "command": "${platform_bin}",
-    "args": ["chrome-devtools"],
-}:
-    raise SystemExit(
-        "nova-chrome-devtools must use the packaged Nova launcher: "
-        f"{transport!r}"
-    )
-
-desktop = servers.get("nova")
-if desktop is None or desktop.get("enabled") is not True:
+servers = manifest.get("provides", {}).get("mcp_servers", [])
+if len(servers) != 1 or servers[0].get("id") != "nova":
+    raise SystemExit("the Nova plugin must register exactly one desktop MCP server")
+desktop = servers[0]
+if desktop.get("enabled") is not True:
     raise SystemExit("the primary Nova desktop server must remain enabled")
 if desktop.get("transport") != {
     "type": "stdio",
@@ -296,7 +277,7 @@ if desktop.get("transport") != {
 }:
     raise SystemExit("the primary Nova server must use the managed cross-platform mcp entrypoint")
 
-print("Bamboo managed MCP and Chrome DevTools opt-in launcher contract checks passed")
+print("Bamboo desktop MCP registration checks passed")
 PY
 
 TEST_DIRECTORY="$(mktemp -d)"

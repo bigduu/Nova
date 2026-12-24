@@ -17,7 +17,6 @@ pub mod app_status;
 #[cfg(target_os = "macos")]
 pub mod browser;
 pub mod capture;
-pub mod chrome_devtools;
 pub mod display;
 pub mod error;
 pub mod platform;
