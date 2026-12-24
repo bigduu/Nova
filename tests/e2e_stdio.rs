@@ -78,6 +78,9 @@ fn stdio_server_keeps_connection_after_bamboo_server_discover() {
     );
     let initialized = response(&mut stdout, 1);
     assert!(initialized["result"]["serverInfo"].is_object());
+    let instructions = initialized["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("use the built-in `browser` first"));
+    assert!(!instructions.to_ascii_lowercase().contains("devtools"));
     assert_eq!(initialized["result"]["protocolVersion"], "2024-11-05");
     send(
         &mut stdin,

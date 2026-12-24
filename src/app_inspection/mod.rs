@@ -289,15 +289,28 @@ pub(crate) fn inspect_with(source: &impl Source, query: Option<&str>, details: b
             format!("{native_next} Browser enablement is unknown; inspect the app's own settings or a verified app-specific guide.")
         };
         reports.push(AppReport {
-            app: app.name, bundle_id: app.bundle_id, runtime: app.runtime,
-            status, inspection: if partial { "incomplete" } else { "complete" },
-            native_route: route, next_step: next,
+            app: app.name,
+            bundle_id: app.bundle_id,
+            runtime: app.runtime,
+            status,
+            inspection: if partial { "incomplete" } else { "complete" },
+            native_route: route,
+            next_step: next,
             details: details.then_some(Details {
-                runtime_confidence: if app.evidence.is_empty() { "unknown" } else { "bundle_evidence" },
-                browser_tools: "not_attached_compatibility_unverified", enablement: "unknown",
-                bundle_path: app.bundle, runtime_evidence: app.evidence,
-                processes: investigation.processes, endpoints, issues: investigation.issues,
-                compatibility: "Browser handshake does not verify snapshot, fill, click, or the full Chrome DevTools MCP toolset.",
+                runtime_confidence: if app.evidence.is_empty() {
+                    "unknown"
+                } else {
+                    "bundle_evidence"
+                },
+                browser_tools: "not_attached_compatibility_unverified",
+                enablement: "unknown",
+                bundle_path: app.bundle,
+                runtime_evidence: app.evidence,
+                processes: investigation.processes,
+                endpoints,
+                issues: investigation.issues,
+                compatibility:
+                    "A browser handshake does not grant page access or verify page controls.",
             }),
         });
     }

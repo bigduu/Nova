@@ -28,16 +28,15 @@ signed release and uses its own managed copy. No global CLI install is required.
 model center. To try the orb without installing globally, run
 `npx -y @bigduu/nova@latest live`.
 
-Pass a task to `nova live` to preview it in the terminal. For example,
-`nova live "打开 Chrome"` shows the proposed action without launching Chrome.
-To proceed, run `nova live --execute "Open Chrome"` and confirm in the terminal.
-Use `--search` for literal keywords or `--window` to target a visible window.
+Use `--window` to preview a desktop action on a visible window. For example,
+if the Demo window has a Save button, preview the action first. Add `--execute`
+and confirm in the terminal when you are ready to act.
 
 ```sh
-nova live "Open Chrome"
-nova live --search --engine bing "Rust programming language"
 nova live --window "Demo" --local-only "Click Save"
 ```
+
+In Bamboo, use the built-in browser for web pages and Nova for desktop controls.
 
 ## Supported platforms
 

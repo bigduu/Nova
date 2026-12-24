@@ -21,21 +21,15 @@ On macOS you can also run `brew install bigduu/tap/nova`. Desktop actions affect
 
 ## Quick start
 
-**Preview a task in the terminal.** This example uses local matching. Nova proposes opening Chrome and exits without launching the browser.
-
-```sh
-nova live "Open Chrome"
-```
-
-To launch it, run `nova live --execute "Open Chrome"` and confirm in the terminal. For the floating assistant, run `nova settings` to choose a model, then `nova live` to open the orb.
-
-**Try the illustrated task.** Use a test window with a unique button name. Replace `Demo`, `Start` and `Ready` with its title, button and expected status. Preview first. Add `--execute` only when ready to approve the action.
+**Preview the illustrated task in the terminal.** Use a test window with a unique button name. Replace `Demo`, `Start` and `Ready` with its title, button and expected status. Preview first. Add `--execute` only when ready to approve the action.
 
 ```sh
 nova live --window "Demo" --local-only --expect "Ready" "Click Start"
 ```
 
 `--local-only` keeps the task on your machine. With a model, even previews may send button labels or a window image to the configured provider.
+
+For the floating assistant, run `nova settings` to choose a model, then `nova live` to open the orb.
 
 ## Use it from an MCP client
 
@@ -55,13 +49,7 @@ Try a read-only request first.
 
 Prefer `ax_read` to find a control and `ax_activate` to act on it. A control snapshot is single-use. Read again after every activation attempt or window change. Use OCR or a screenshot when accessibility data is insufficient.
 
-## Browser demonstration
-
-![Nova checks three release items, creates a summary and reads back the final status.](docs/demos/browser-checklist-en.gif)
-
-Nova 0.3.7 used Chrome DevTools MCP 1.8.0 to navigate, click and verify the result in an isolated Chromium window. The [local demo page](docs/demos/fixture.html) uses sample release data, including the test results.
-
-[Still image](docs/demos/browser-checklist-en.png) · [Recording script](docs/demos/record-browser.mjs) · [MCP log](docs/demos/browser-evidence.json)
+**Using Bamboo or Bodhi?** Start with the built-in `browser` tool for web pages. Use Nova for desktop apps, native dialogs and browser window controls. If the built-in browser is unavailable, check with the user before opening an external browser.
 
 ## macOS desktop benchmark
 
@@ -642,7 +630,7 @@ unrelated project. The npm package is `@bigduu/nova` (see above).
 
 | Path | What you get |
 | --- | --- |
-| [Published v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0) (Homebrew and release archives) | Screenshots, `zoom_region`, OCR, numbered marks with `click_mark`, mouse/keyboard input, AX/UIA actions including `ax_read` / `read_ui` / `ax_activate`, `inspect_app`, managed `nova mcp`, Nova.app development preview, optional Chrome DevTools sidecar, consent-based [Chrome bridge](chrome/README.md), windows/apps, clipboard, `batch_actions` (64-step limit + structured failure), `wait`. |
+| [Published v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0) (Homebrew and release archives) | Screenshots, `zoom_region`, OCR, numbered marks with `click_mark`, mouse/keyboard input, AX/UIA actions including `ax_read` / `read_ui` / `ax_activate`, `inspect_app`, managed `nova mcp`, Nova.app development preview, consent-based [Chrome bridge](chrome/README.md), windows/apps, clipboard, `batch_actions` (64-step limit + structured failure), `wait`. |
 | [v0.3.8](https://github.com/bigduu/Nova/releases/tag/v0.3.8) | One npm package for Nova Live, the CLI and Bamboo. |
 | [v0.3.7](https://github.com/bigduu/Nova/releases/tag/v0.3.7) | Run `nova live` to open the floating orb or pass a task for a terminal preview. `nova overlay` remains available. |
 | [v0.3.6](https://github.com/bigduu/Nova/releases/tag/v0.3.6) | Ships Linux x64 and ARM64 desktop builds with the native model center, floating panel, X11, Wayland screen sharing and accessible actions. |
@@ -657,7 +645,7 @@ Nova.app remains a **development preview** (ad-hoc signed, not notarized). Menu-
 </details>
 
 <details>
-<summary>Codex, Claude Code, desktop permissions and browser tools</summary>
+<summary>Codex, Claude Code, desktop permissions and optional page pairing</summary>
 
 These snippets use **direct stdio** (no arguments). They work with the v0.3.0
 release and with a `master` build. Replace the path with your own `which nova`
@@ -767,143 +755,6 @@ exit reclaims an outstanding blocking stdin read. It does not make the
 `connect_stdio` library function's stdin cancellable inside a resident or
 embedded runtime.
 
-### Bundled Chromium extension
-
-On macOS, start Nova.app and run `nova browser open`. Nova opens an installed
-copy of Chrome for Testing or Chromium in a temporary profile with the Nova
-extension and native host already set up. Enable the intended page and confirm
-the pairing request from the extension. [Browser setup and tests](chrome/README.md)
-
-### Chrome DevTools MCP sidecar
-
-For advanced Chrome page automation and debugging, Nova can launch the official
-[Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp)
-next to the desktop server. This is a transparent stdio sidecar, not a second
-browser implementation inside Nova. It requires npm/`npx`, Node.js
-`^20.19.0`, `^22.12.0`, or `>=23`, and current stable Chrome (or newer). Nova
-pins the reviewed upstream package to `chrome-devtools-mcp@1.8.0`.
-
-Application-level integrations should accept an app selector (name or bundle ID)
-and use `inspect_app` discovery internally. Discovery alone does not grant CDP
-control; automatic app-to-provider routing remains a separate integration slice.
-Endpoint copying and the separate MCP configuration below are advanced transport
-compatibility. On macOS:
-
-```json
-{
-  "mcpServers": {
-    "nova": {
-      "command": "/Applications/Nova.app/Contents/MacOS/nova",
-      "args": ["--connect"]
-    },
-    "nova-chrome-devtools": {
-      "command": "/Applications/Nova.app/Contents/MacOS/nova",
-      "args": ["chrome-devtools"]
-    }
-  }
-}
-```
-
-For a standalone binary from the v0.3.0 release or current source, use its absolute path and
-`["chrome-devtools"]`. If a GUI client cannot find `npx`, add
-`"--npx", "/absolute/path/to/npx"` after the subcommand.
-
-The default launches a new temporary, isolated Chrome profile. Usage
-statistics, package update checks, CrUX URL lookups, and sensitive network
-headers are disabled/redacted by default. Requests made by attached DevTools
-targets can be guarded by repeating `--allowed-url-pattern`, for example:
-
-```json
-"args": [
-  "chrome-devtools",
-  "--allowed-url-pattern", "https://example.com/*",
-  "--allowed-url-pattern", "https://*.example.net/*"
-]
-```
-
-URL allow patterns require Chrome 149+. They apply only to DevTools targets
-while the MCP server is attached and are not a complete network sandbox; use
-an OS/VM sandbox when full network isolation is required, as described by the
-[upstream security policy](https://github.com/ChromeDevTools/chrome-devtools-mcp/security/policy).
-
-To work with an already running signed-in Chrome profile instead, first open
-`chrome://inspect/#remote-debugging` in Chrome and enable remote debugging,
-then configure:
-
-```json
-"args": ["chrome-devtools", "--profile", "existing"]
-```
-
-Automatic connection requires Chrome 144+. If several Chrome profiles are
-active, Chrome chooses the profile it considers the default; select and verify
-the connected pages before acting.
-
-> [!WARNING]
-> Existing-profile mode can inspect and control every open window in the
-> selected Chrome profile, including authenticated pages. Enable it only for a
-> trusted local MCP client, and disable remote debugging when finished.
-
-An internal consumer or advanced caller can attach to an explicitly selected,
-already-running browser instead of relying on stable Chrome's default profile:
-
-```sh
-nova chrome-devtools --browser-url http://127.0.0.1:9222
-nova chrome-devtools --ws-endpoint 'ws://[::1]:9222/devtools/browser/<id>'
-```
-
-Use one endpoint, without `--profile` (including explicit `isolated`) or
-`--headless`. `--browser-url` accepts HTTP(S) at the browser root, with an optional
-trailing `/`; `--ws-endpoint` accepts WS(S) at `/devtools/browser/<id>`, where the
-ID uses letters, digits, hyphen or underscore. Both require an original literal
-loopback IP and explicit port 1–65535. Hostnames, abbreviated/integer/hex IPs,
-credentials, query strings and fragments are rejected before starting npx.
-Nova forwards the selected address literally and adds no Chrome launch flags
-or automatic connection fallback. HTTPS/WSS use upstream's certificate checks.
-
-These inputs are **trusted local endpoints**, not network confinement. Pinned
-[Puppeteer HTTP discovery](https://github.com/puppeteer/puppeteer/blob/puppeteer-v25.8.0/packages/puppeteer-core/src/common/BrowserConnector.ts#L180-L195)
-uses the returned `webSocketDebuggerUrl`, and its
-[WebSocket transport follows redirects](https://github.com/puppeteer/puppeteer/blob/puppeteer-v25.8.0/packages/puppeteer-core/src/node/NodeWebSocketTransport.ts#L19-L29).
-A local service can therefore lead the connection to another address. The
-[pinned options](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/chrome-devtools-mcp-v1.8.0/src/config/mcp-options.ts)
-and [ownership cleanup](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/chrome-devtools-mcp-v1.8.0/src/browser.ts#L276-L300)
-distinguish attachment from launch: disconnect, stdin EOF or SIGTERM detach from
-an attached browser, while upstream closes a browser it launched itself.
-
-After connecting, call `list_pages` and choose by the expected title/URL. Use the
-returned `pageId` explicitly on every page-scoped read/action. For two windows,
-if the intended pages have IDs 7 and 12, first `take_snapshot({pageId: 7})` and
-`fill({pageId: 7, uid: "<field from that snapshot>", value: "example"})`; then
-`take_snapshot({pageId: 12})` and `click({pageId: 12, uid: "<button from that snapshot>"})`.
-Obtain fresh page IDs and element UIDs after pages close or change; do not rely
-on whichever window is focused.
-
-The endpoint must expose **browser-level CDP**, covering the app's pages/windows.
-The WS path check excludes renderer-only `/devtools/page/...` sockets and Node/V8
-main-process inspector WebSocket URLs. HTTP root syntax alone cannot establish
-the advertised service's identity. Upstream officially targets
-Chrome/Chrome for Testing; Electron/CEF attachment is experimental and unverified
-for each runtime until reads/actions are tested in its own windows. A successful
-MCP `tools/list` alone does not establish application compatibility. On setup or
-connection failure, check the selected app's supported debugging setup and
-refresh its discovery metadata before retrying this transport. Keep Bodhi open;
-Nova's native AX and separately paired extension capabilities remain available.
-
-Use `--enable-webmcp` to expose upstream's experimental WebMCP tools. Nova adds
-Chrome's required `--enable-features=WebMCP` launch argument in isolated mode;
-for an existing profile or endpoint, the browser must already have started with that
-feature enabled. WebMCP requires Chrome 150+. `--expose-network-headers` and
-`--enable-performance-crux` are explicit privacy opt-ins. The pinned 1.8.0
-package does not support a
-`--disable-javascript-evaluation` option, so Nova does not advertise or pass it.
-
-The sidecar and Nova's optional [Secure Chrome Bridge](chrome/README.md) serve
-different trust models: DevTools MCP is the broad, full-featured choice for
-normal browser automation, DOM/network inspection, and performance debugging;
-the Secure Chrome Bridge requires explicit per-page pairing and is preferable
-when least-privilege page scoping matters. Nova's desktop tools remain the path
-for browser chrome, native dialogs, and non-web UI.
-
 Use the absolute path to the extracted release binary or the source-build
 output. On Windows, use an escaped executable path such as
 `"C:\\absolute\\path\\nova.exe"`. Use the source-build output for the
@@ -961,6 +812,15 @@ Native text writes (`type_text`, `write_clipboard`, batch typing, and
 Write diagnostics retain character/UTF-8 byte counts and native operation
 details without echoing the value. Explicit reads such as `read_clipboard`
 and `ax_read` still return the requested content.
+
+### Optional page pairing on macOS
+
+Use this only when you explicitly want to pair a page with Nova. With Nova.app
+running, `nova browser open` opens Chrome for Testing or Chromium in a temporary
+profile with the extension and native host installed. Choose **Use this tab**
+on the intended page, then confirm the pairing request in the extension.
+Starting `nova mcp` does not launch this browser.
+[Pairing setup and tests](chrome/README.md)
 
 </details>
 
@@ -1169,9 +1029,8 @@ not scan profile contents or return full arguments/environment. Programmatically
 enabled ports can be discovered through listener ownership even when a flag is
 absent from the OS argument list.
 
-`browser_endpoint_available` means a metadata-only browser handshake succeeded;
-it does **not** attach browser tools, grant authorization, or verify the full
-Chrome DevTools MCP toolset. Native `ax_read` still uses Accessibility, and the
+`browser_endpoint_available` only confirms a metadata handshake. It grants
+no control over the page. Native `ax_read` still uses Accessibility, and the
 result reports when that permission is needed. Node inspector endpoints,
 incompatible endpoints, stale evidence, and incomplete inspection remain
 distinct. No discovered port is not proof that debugging is disabled. Enablement

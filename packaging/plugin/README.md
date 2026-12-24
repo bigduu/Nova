@@ -1,34 +1,42 @@
-# Nova bamboo plugin
+# Nova desktop plugin for Bamboo
 
-This is the [bamboo](https://github.com/bigduu/Bamboo-agent) plugin bundle for
-[Nova](https://github.com/bigduu/Nova) — a Computer Use MCP server that gives
-an agent AX-first control of macOS, Windows and Linux: semantic Accessibility/UIA
-reads and actions, mouse/keyboard, focused screenshots, and OCR fallback.
+Use [Nova](https://github.com/bigduu/Nova) to operate desktop apps, native
+dialogs and browser window controls on macOS, Windows and Linux. For web
+pages in [Bamboo](https://github.com/bigduu/Bamboo-agent) or Bodhi, use the
+built-in `browser` tool first. If it is unavailable, ask the user before
+opening an external browser.
 
-The required priority is:
+## Desktop controls
 
-1. `ax_read` for semantic labels, content, controls, values, and state;
-2. fresh, single-use `ax_activate(snapshot_id,node_id)` for exact semantic
-   activation (every attempt consumes its generation before provider dispatch);
-3. focused OCR for rendered text missing from the semantic tree;
-4. focused screenshot/zoom and raw coordinates only for visual-only state.
+1. Read labels, values and control state with `ax_read`.
+2. For an exact match, use `ax_activate(snapshot_id,node_id)` with a fresh
+   snapshot. Each attempt consumes the snapshot, even if the action fails.
+3. Use focused OCR for rendered text missing from the semantic tree.
+4. Use a focused screenshot or zoom for visual details. Use coordinates
+   only when the control cannot be identified another way.
 
-`read_ui` and `click_mark` remain compatibility aliases. A
-`permission_denied` result must be fixed by granting Accessibility, not hidden
-with a screenshot fallback.
+`read_ui` and `click_mark` remain compatibility aliases. If Nova reports
+`permission_denied`, resolve the missing permission before trying again.
 
-This README describes the **current source template**. The published v0.2.1
-plugin predates the AX-first workflow, managed `mcp` command, Nova.app, and
-Chrome DevTools launcher; installing that release does not enable these additions.
-See the [version guide](https://github.com/bigduu/Nova/blob/master/README.md#choose-a-version) before choosing a bundle.
+## Upgrading from a two-server installation
+
+Use Bamboo's automatic update or the official `@bigduu/nova` npm source to
+upgrade a verified two-server installation. URL and local bundle installs
+cannot perform this migration. Bamboo removes the old debugging entry only
+when it is disabled and the original settings and preset are intact.
+
+For browser debugging,
+configure the [upstream MCP server](https://github.com/ChromeDevTools/chrome-devtools-mcp)
+independently of Nova. If you customized or enabled the old entry, move
+those settings first and restore the original disabled entry before updating.
+On macOS, update Nova.app as well as the connector so that the running
+service returns the new desktop instructions.
 
 ## What's in this bundle
 
-- `plugin.json` — the manifest bamboo's plugin installer reads. Declares the
-  enabled `nova` desktop MCP server plus the disabled-by-default
-  `nova-chrome-devtools` sidecar (both launch the per-platform binary bamboo
-  places under `bin/<platform>/nova[.exe]`), the `nova-grounding` skill, and a
-  `nova_desktop` prompt preset.
+- `plugin.json` registers one desktop MCP server (`nova`), the
+  `nova-grounding` skill and a `nova_desktop` prompt preset. Bamboo places
+  the executable under `bin/<platform>/nova[.exe]`.
 - `skills/nova-grounding/SKILL.md` — the AX-first read/action and ordered
   OCR/screenshot fallback workflow.
 
@@ -37,82 +45,18 @@ The `nova` binary itself is **not** in this bundle. `plugin.json`'s
 GitHub Releases (built by `.github/workflows/release.yml`); the installer
 downloads, sha256-verifies, and unpacks the one matching your OS.
 
-The enabled desktop server runs `nova mcp`. On macOS this binary is only a
-connector to the separately installed **Nova.app**; on Windows it runs the
-ordinary stdio server. The optional Chrome DevTools server keeps its separate
-`chrome-devtools` entrypoint.
+The desktop server runs `nova mcp`. On macOS this command connects to the
+separately installed **Nova.app**. On Windows and Linux the binary serves
+MCP directly over stdio.
 
-## Planning across pages
+## Planning desktop actions
 
 Connected clients receive guidance to plan by label, verify the previous result
 and resolve the next control from a fresh read. The signed preset and skill
 carry the same guidance. The interactive `nova live --stream` and `nova agent`
 commands need a terminal. MCP clients use the advertised read and activation tools.
 
-## Optional Chrome DevTools server
-
-`nova-chrome-devtools` runs `nova chrome-devtools`, which transparently
-launches the pinned official `chrome-devtools-mcp@1.8.0` package. It is disabled
-by default because it requires npm/`npx`, Node.js `^20.19.0`, `^22.12.0`, or
-`>=23`, and current stable Chrome (or newer) on the host, and grants a much
-broader Chrome debugging capability than Nova's desktop tools. Enable it only
-when browser automation or DevTools inspection is wanted. URL allow patterns
-require Chrome 149+; experimental WebMCP requires Chrome 150+. The URL patterns
-guard only attached DevTools targets, not the host's complete network; use an
-OS/VM sandbox for a true network boundary.
-
-If Bamboo's GUI process cannot resolve `npx`, override the optional server's
-transport arguments with the absolute path reported by `command -v npx`:
-
-```json
-"args": ["chrome-devtools", "--npx", "/absolute/path/to/npx"]
-```
-
-If the installed Bamboo version does not expose a server-argument override,
-launch Bamboo with the Node/npm bin directory on `PATH` instead.
-
-The default sidecar creates an isolated temporary Chrome profile and disables
-usage collection, update checks, CrUX URL lookups, and unredacted sensitive
-network headers. Attaching to the user's signed-in profile is an explicit
-`--profile existing` choice and requires remote debugging to be enabled at
-`chrome://inspect/#remote-debugging`; that mode can access all open windows in
-the selected profile. It requires Chrome 144+, and Chrome chooses its default
-profile when several are active. Nova's separately installed Secure Chrome
-Bridge remains the least-privilege choice for an explicitly paired page.
-
-Application-level consumers should accept an app name/bundle ID and use Nova's
-app discovery internally. The following endpoint flags and separate sidecar
-configuration are advanced/internal transport compatibility; full automatic
-app-to-provider routing remains a separate integration slice. Discovery is not
-authorization for broad CDP access.
-
-To attach to an already selected, running browser, use either
-`--browser-url http://127.0.0.1:9222` or
-`--ws-endpoint ws://[::1]:9222/devtools/browser/<id>`. Do not combine either with
-`--profile` (even `isolated`), `--headless`, or the other endpoint. HTTP(S) accepts
-only the browser root; WS(S) requires `/devtools/browser/<id>` with an ID of
-letters, digits, hyphen or underscore. The raw address must contain a loopback
-IP literal and explicit nonzero port; credentials, query and fragment are
-rejected before npx. The isolated default and telemetry/header privacy defaults
-are unchanged. Endpoint mode adds no browser launch flags or fallback launch;
-`--enable-webmcp` only exposes the category and warns that the running browser
-must already have the WebMCP feature enabled.
-
-Treat the selected endpoint as trusted: Puppeteer can follow HTTP discovery
-results and WebSocket redirects to other addresses. This is not network
-confinement. See [endpoint contracts and pinned primary sources](https://github.com/bigduu/Nova#chrome-devtools-mcp-sidecar).
-Use `list_pages`, then explicit `pageId` for every page-scoped read/action,
-including across two windows. Browser-level CDP is required; renderer-only
-sockets and Node main-process inspectors do not satisfy this contract.
-Electron/CEF remain experimental/unverified per runtime. Detaching the sidecar
-preserves an attached application. Connection failure does not require quitting
-Bodhi; refresh the selected app's discovery/setup and retry only the sidecar,
-while native AX and the separately paired extension remain available.
-
-The sidecar still runs as an `npx` process launched from Bamboo's process
-chain. Nova dispatches it before calling Nova's desktop APIs; this is not a
-promise about macOS responsible-process attribution for arbitrary child
-processes.
+## Release packaging
 
 This bundle is what a release actually publishes as
 `nova-plugin-v<version>.tar.gz` (see the `plugin-manifest` job in
