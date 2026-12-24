@@ -79,6 +79,120 @@ pub fn list_applications() -> crate::error::Result<Vec<ApplicationInfo>> {
     Ok(apps)
 }
 
+/// `open -a` does not always resolve the localized name seen on screen.
+/// For a plain localized label, bind to one installed bundle, never a partial
+/// Spotlight match, user-provided path, or arbitrary indexed test fixture.
+pub(crate) fn localized_bundle(name: &str) -> anyhow::Result<Option<String>> {
+    if name.is_ascii()
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+    {
+        return Ok(None);
+    }
+    // Request metadata for the allowed directories in one batch. Searching
+    // the entire Spotlight index first adds avoidable latency on every
+    // localized launch and again when verifying the resumed window.
+    if let Some(matches) = installed_matches(name) {
+        return unique_bundle(&matches);
+    }
+    let query=format!("kMDItemContentType == 'com.apple.application-bundle' && kMDItemDisplayName == '{name}.app'c");
+    let output = Command::new("/usr/bin/mdfind")
+        .arg("-0")
+        .arg(query)
+        .output()?;
+    anyhow::ensure!(output.status.success(), "application lookup failed");
+    unique_bundle(&String::from_utf8(output.stdout)?)
+}
+
+const INSTALL_DIRS: [&str; 4] = [
+    "/System/Applications",
+    "/Applications",
+    "/System/Applications/Utilities",
+    "/Applications/Utilities",
+];
+
+// Partial output cannot establish uniqueness. Fall back to the indexed
+// query on missing metadata or when the directory changes during lookup.
+fn installed_matches(name: &str) -> Option<String> {
+    let mut paths = Vec::new();
+    for dir in INSTALL_DIRS {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        for entry in entries {
+            let path = entry.ok()?.path();
+            if path.extension().is_some_and(|e| e == "app") {
+                paths.push(path);
+            }
+        }
+    }
+    if paths.is_empty() {
+        return None;
+    }
+    let output = Command::new("/usr/bin/mdls")
+        .args([
+            "-raw",
+            "-name",
+            "kMDItemContentType",
+            "-name",
+            "kMDItemDisplayName",
+            "-name",
+            "kMDItemPath",
+        ])
+        .args(&paths)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    metadata_matches(name, &paths, std::str::from_utf8(&output.stdout).ok()?)
+}
+
+fn metadata_matches(name: &str, paths: &[std::path::PathBuf], data: &str) -> Option<String> {
+    let mut fields = data.split_terminator('\0');
+    let label = format!("{name}.app").to_lowercase();
+    let mut matches = String::new();
+    for path in paths {
+        let kind = fields.next()?;
+        let display = fields.next()?;
+        let item = fields.next()?;
+        // Spotlight can return a Data or Cryptex mount path for the
+        // very same bundle. Never pass that reported path to open.
+        if item != path.to_str()? {
+            use std::os::unix::fs::MetadataExt;
+            let expected = path.metadata().ok()?;
+            let observed = std::fs::metadata(item).ok()?;
+            if (expected.dev(), expected.ino()) != (observed.dev(), observed.ino()) {
+                return None;
+            }
+        }
+        if kind != "com.apple.application-bundle" || display == "(null)" {
+            return None;
+        }
+        if display.to_lowercase() == label {
+            matches.push_str(path.to_str()?);
+            matches.push('\0');
+        }
+    }
+    (fields.next().is_none() && !matches.is_empty()).then_some(matches)
+}
+
+fn unique_bundle(paths: &str) -> anyhow::Result<Option<String>> {
+    let mut matches = paths.split_terminator('\0').filter(|path| {
+        let p = std::path::Path::new(path);
+        p.extension().is_some_and(|e| e == "app")
+            && INSTALL_DIRS
+                .iter()
+                .any(|dir| p.parent() == Some(std::path::Path::new(dir)))
+    });
+    let selected = matches.next();
+    anyhow::ensure!(matches.next().is_none(), "ambiguous localized application");
+    Ok(selected.map(String::from))
+}
+
 /// Launch or focus an application by name.
 pub fn open_application(name: &str) -> crate::error::Result<()> {
     let status = Command::new("open")
@@ -111,5 +225,46 @@ impl crate::platform::WindowManager for MacWindowManager {
 
     fn open_application(&self, name: &str) -> crate::error::Result<()> {
         open_application(name)
+    }
+}
+
+#[cfg(test)]
+mod localized_tests {
+    use super::{metadata_matches, unique_bundle};
+
+    #[test]
+    fn localized_metadata_requires_complete_unambiguous_results() {
+        let paths = [
+            "/Applications/A.app".into(),
+            "/System/Applications/B.app".into(),
+        ];
+        let a = "com.apple.application-bundle\0示例.app\0/Applications/A.app";
+        let b = "com.apple.application-bundle\0示例.app\0/System/Applications/B.app";
+        assert!(metadata_matches("示例", &paths, a).is_none());
+        assert!(metadata_matches("示例", &paths, &format!("{b}\0{a}")).is_none());
+        assert!(
+            unique_bundle(&metadata_matches("示例", &paths, &format!("{a}\0{b}")).unwrap())
+                .is_err()
+        );
+        assert_eq!(
+            unique_bundle(&metadata_matches("示例", &paths[..1], a).unwrap())
+                .unwrap()
+                .as_deref(),
+            Some("/Applications/A.app")
+        );
+    }
+    #[test]
+    fn refuses_duplicate_names_and_ignores_nested_fixtures() {
+        assert!(unique_bundle("/Applications/A.app\0/System/Applications/B.app\0").is_err());
+        assert_eq!(
+            unique_bundle("/tmp/Project/A.app\0/Applications/A.app/Contents/B.app\0").unwrap(),
+            None
+        );
+        assert_eq!(
+            unique_bundle("/System/Applications/Utilities/A.app\0")
+                .unwrap()
+                .as_deref(),
+            Some("/System/Applications/Utilities/A.app")
+        );
     }
 }

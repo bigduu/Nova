@@ -77,6 +77,27 @@ fn workspace_apps() -> (Option<RunningApp>, Vec<RunningApp>) {
     (frontmost, out)
 }
 
+pub(super) fn foreground_target(name: &str, deadline: Instant) -> anyhow::Result<UiTarget> {
+    let (front, _) = workspace_apps();
+    let front = front.ok_or_else(|| anyhow::anyhow!("missing foreground app"))?;
+    let target = target_from_app(front.pid, &front.name, &front.bundle_id, None, deadline)?
+        .ok_or_else(|| anyhow::anyhow!("missing foreground window"))?;
+    if app_query_rank(&front.name, &front.bundle_id, &name.to_lowercase()) != 0 {
+        anyhow::ensure!(
+            target.window_title == name,
+            "foreground app or title does not match"
+        );
+        let windows = app_windows(&AXUIElement::application(front.pid), deadline)?;
+        let matches = windows
+            .iter()
+            .filter(|w| ax_title(w) == name)
+            .filter_map(ax_window_id)
+            .collect::<HashSet<_>>();
+        anyhow::ensure!(matches.len() == 1, "ambiguous window title");
+    }
+    Ok(target)
+}
+
 fn app_query_rank(app_name: &str, bundle_id: &str, query: &str) -> u8 {
     let app_name = app_name.to_lowercase();
     let bundle_id = bundle_id.to_lowercase();
@@ -220,7 +241,6 @@ pub fn press_window_button(
     label: Option<&str>,
     check: impl FnOnce() -> bool,
 ) -> Result<bool, String> {
-    use core_foundation::string::CFString;
     if !process_is_trusted() {
         return Err("Accessibility permission required".into());
     }
@@ -231,14 +251,26 @@ pub fn press_window_button(
     else {
         return Ok(false);
     };
-    let owner = element_attribute(&button, "AXWindow").and_then(|w| ax_window_id(&w));
-    if ax_pid(&button) != Some(pid) || owner.map(u64::from) != Some(id) {
+    verified_press(pid, id, &button, label, check)?;
+    Ok(true)
+}
+
+pub(super) fn verified_press(
+    pid: i32,
+    id: u64,
+    button: &AXUIElement,
+    label: Option<&str>,
+    check: impl FnOnce() -> bool,
+) -> Result<(), String> {
+    let owner = element_attribute(button, "AXWindow").and_then(|w| ax_window_id(&w));
+    if ax_pid(button) != Some(pid) || owner.map(u64::from) != Some(id) {
         return Err("cannot verify control in selected window".into());
     }
     if label.is_some_and(|name| {
-        ax_role(&button) != "AXButton"
-            || super::attrs::ax_label(&button) != name
-            || ax_bool(&button, "AXEnabled") != Some(true)
+        ax_role(button) != "AXButton"
+            || super::attrs::ax_label(button) != name
+            || ax_bool(button, "AXHidden") == Some(true)
+            || ax_bool(button, "AXEnabled") != Some(true)
     }) {
         return Err("button label or state changed before execution".into());
     }
@@ -248,7 +280,7 @@ pub fn press_window_button(
     button
         .perform_action(&CFString::new("AXPress"))
         .map_err(|_| "button press failed".to_string())?;
-    Ok(true)
+    Ok(())
 }
 
 /// PID-directed typing may only follow a verified non-secure text focus.
@@ -276,7 +308,10 @@ fn app_name_fallback(pid: i32) -> String {
         .unwrap_or_else(|| format!("pid {pid}"))
 }
 
-fn app_windows(app: &AXUIElement, deadline: Instant) -> Result<Vec<AXUIElement>, UiReadError> {
+pub(super) fn app_windows(
+    app: &AXUIElement,
+    deadline: Instant,
+) -> Result<Vec<AXUIElement>, UiReadError> {
     let mut windows = Vec::new();
     let mut seen = HashSet::new();
     for attribute in ["AXFocusedWindow", "AXMainWindow"] {
@@ -377,6 +412,20 @@ fn target_from_app(
         });
     }
 
+    if !app_matches
+        && query.is_some()
+        && candidates
+            .iter()
+            .filter_map(|w| w.window_id)
+            .collect::<HashSet<_>>()
+            .len()
+            > 1
+    {
+        return Err(UiReadError::new(
+            UiReadErrorKind::TargetNotFound,
+            "ambiguous window title",
+        ));
+    }
     if let Some(candidate) = candidates.into_iter().next() {
         return Ok(Some(UiTarget {
             pid,

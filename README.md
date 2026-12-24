@@ -1,6 +1,6 @@
 # Nova
 
-[Install](#install) · [Quick start](#quick-start) · [MCP setup](#use-it-from-an-mcp-client) · [Releases](https://github.com/bigduu/Nova/releases/latest) · [简体中文](README.zh-CN.md)
+[Install](#install) · [Quick start](#quick-start) · [MCP setup](#use-it-from-an-mcp-client) · [Benchmarks](#macos-desktop-benchmark) · [Releases](https://github.com/bigduu/Nova/releases/latest) · [简体中文](README.zh-CN.md)
 
 Nova gives AI agents access to the apps on your desktop. Ask **Nova Live** to find a button, confirm the click, and check the result. Or connect an existing agent over **MCP** to inspect windows, read text, and operate controls.
 
@@ -63,6 +63,49 @@ Nova 0.3.7 used Chrome DevTools MCP 1.8.0 to navigate, click and verify the resu
 
 [Still image](docs/demos/browser-checklist-en.png) · [Recording script](docs/demos/record-browser.mjs) · [MCP log](docs/demos/browser-evidence.json)
 
+## macOS desktop benchmark
+
+For explicit commands such as “Open Dictionary, search for bamboo”, Bamboo can
+launch the app while the model plans the remaining steps. In six paired trials,
+median time from Send to process creation fell **from 3.97 s to 0.97 s**.
+All six parallel launches preceded the first model response. Three started
+within one second. The first captured window frame took a median of **1.61 s**.
+
+| Median time or count | Wait for streamed app name | Launch in parallel | Pairs |
+| --- | ---: | ---: | ---: |
+| Prepare request in Bamboo | 1.41 s | 0.70 s | 6 |
+| Model request to first text or tool output | 1.65 s | 1.67 s | 6 |
+| Send to first Nova call | 3.39 s | 0.73 s | 6 |
+| Send to app process creation | 3.97 s | 0.97 s | 6 |
+| Send to first captured window frame | 4.45 s | 1.61 s | 5 |
+| Send to final reply | 10.54 s | 9.40 s | 5 |
+| Tasks completed with a verified reply | 5/6 | 6/6 | 6 |
+
+<details>
+<summary>Tasks, test conditions and missing observations</summary>
+
+Each mode ran three tasks twice from a new Lotus chat with the target app
+closed. Calculator had to press seven buttons and display 68 for 7 × 8 + 12.
+Dictionary had to look up 竹子, 月亮 and 天空 in order and return their pinyin
+and first definitions. App Store had to search for Keynote, open the product
+page and verify the title and developer without downloading anything.
+
+We alternated the order after one warm-up per mode on a single Apple Silicon
+Mac running macOS 15.4.1. Both modes used the same Bamboo development build,
+Nova release builds and DeepSeek Flash with reasoning disabled. The parallel
+mode also deferred optional skill suggestions and used a faster lookup for
+localized app names. Background builds ran during some trials.
+
+The [12 run timings](docs/demos/desktop-task-macos.csv) are milliseconds from
+Send. Preparation spans the browser chat request through the model request.
+Model wait includes transport until Bamboo reads the first text or tool delta.
+Each median uses pairs with both measurements. One Calculator recording lost
+its window stream. One baseline App Store run reached the right page but
+timed out after 78 seconds without a reply. It counts as a failure.
+Supplemental recordings and stop tests are excluded.
+
+</details>
+
 ## Reference
 
 <details>
@@ -116,6 +159,8 @@ to expand or collapse. Type in the single-line field and press Enter. Replies ap
 above the field and scroll if needed. Esc stops a turn or collapses an idle panel.
 Close it with ⌘W or Alt+F4.
 
+After submission, the ring around the star turns while Nova analyzes your request, waits for a model or performs an action. The caption shows the current step and elapsed wait time. The ring stops for approval. Press ⌘Enter (Ctrl+Enter on Windows and Linux) to approve just that step, or Esc to stop. Stopping leaves earlier actions in effect. With reduced motion enabled, the status text and elapsed time still update.
+
 In the panel with the default backend, press Enter once for `Open Chrome` or
 `Open Chrome and search Bing for Hangzhou weather`. Clear launch and public search
 commands run locally without another approval. A search sends the terms to the
@@ -123,6 +168,10 @@ selected engine in your regular Chrome profile and may appear in browser history
 Specify Google, Baidu or Bing, or let Nova use `NOVA_SEARCH_ENGINE` and then the
 region default (Baidu in China, Google elsewhere). Other window controls still
 require approval.
+
+With Bamboo, try a conversational lookup like `Could you look up Rust & C++?`
+Nova checks that the model kept your exact terms and engine choice, then asks for
+confirmation before opening Chrome. If a detail is missing, include it in your next request.
 
 **Voice input**  On macOS, right-click the logo or press ⌘D in the field. On
 Windows, press Ctrl+D in the field. Speak one request, then pause to send it.
@@ -233,8 +282,10 @@ With `--window`, Live selects a route automatically. Omit `--execute` for previe
 2. **Text planning.** For semantic matching across languages, the configured provider receives
    the goal, step limit and up to 48 eligible button names. These names may be
    sensitive. The model selects numbered buttons. The text request omits
-   screenshots and editable field values. During execution Nova captures the
-   local confirmation frame while waiting for the text response.
+   screenshots and editable field values. On macOS, a complete named button
+   plan uses Accessibility without capturing pixels. Live outlines the proposed
+   control and rechecks its identity and surrounding text after approval. A
+   moved button can still be pressed. Replacement or ambiguity stops the action.
 3. **Visual planning.** Live may send the selected window image if no usable
    names are available, the text planner requests vision or the expected
    status needs visual verification. A rejection, invalid reply or cancellation
@@ -254,6 +305,16 @@ Without `--window`, Nova recognizes explicit Chrome launch requests such as
 only the task text. The model can propose one public web search, ask for a missing
 detail or stop. Check the engine and keywords before approving. Use
 `--search` for literal keywords without contacting Bamboo.
+
+Use `--stream` to see the search intent as it arrives. Nova validates the full
+response before showing the query. Desktop requests prompt you to specify
+`--window`. With DeepSeek Flash selected in Bamboo, Nova requests
+`reasoning_effort=none`. The first preview below pins the selected chat model.
+
+```sh
+nova live --stream --model remote-magpie/auto/deepseek-flash 'Look up Rust async programming on Bing'
+nova live --stream --window Demo 'Go to the next page, then finish the wizard'
+```
 
 Name Google, Baidu or Bing in your request or use `--engine`. Conflicting
 selections stop the search. Set `NOVA_SEARCH_ENGINE` to `google`, `baidu` or
@@ -325,8 +386,10 @@ nova live --window Demo --local-only --expect "Demo Complete" --jiandu /path/to/
 With MiniLM available, `--stream` can resolve short requests like `点击搜索`
 against an English Search button without a large-model call. Exact labels
 skip inference. For a sequence like `请先按搜索，进入下一页以后按保存。`,
-Bamboo can stream one short target from your request at a time. Nova
-matches each target against the current window. An ambiguous or weak match
+the planner prefers visible button IDs that match your intent. If the model
+finds two plausible buttons, Nova shows their actual names and stops so you can
+specify one. For a later button that is not yet visible, Bamboo can stream a
+short label from your request for Nova to match on the next page. An ambiguous or weak match
 stops the sequence. A configured shared session takes priority over local
 weights. Without either, Nova retains ID-based planning. To forbid remote
 planning and image sharing, use `--match --local-only` with a single label.
@@ -863,6 +926,14 @@ HTTP mode is currently a local transport: it keeps rmcp's default loopback
 Host allowlist and does not configure remote-access authentication. Binding all
 interfaces is not a supported LAN setup.
 
+For rendered text on a canvas or complex page, `ocr(window="Demo", locate="Details", below="Plan B")` narrows an exact match to the column below a unique heading. It only locates text. Ambiguous or low-confidence matches stop the lookup.
+
+For macOS window content, use `ax_read(target="window", window="Demo")`.
+This skips the application menu and returns node IDs without marks or bounds.
+Only unique enabled buttons with AXPress can be activated in this mode. After
+each action, read again to verify its effect. To exercise this path and Live
+against disposable AppKit windows, run `bash scripts/test-live-macos.sh locator`.
+
 **First calls (current source build).** Call `ax_read` (optionally
 `ax_read(window="<name>", mode="all")`) for semantic content and controls, then
 `ax_activate(snapshot_id, node_id)` on an exact actionable node. Re-run
@@ -924,6 +995,8 @@ and `ax_read` still return the requested content.
 
 | Tool | What it does |
 | --- | --- |
+| `desktop_task` | macOS only, separately authorized. When asked to open an app and perform a fixed task, send its name in `app` with `action` and an ordered `items` array. Use `press` for 1–8 explicit same-panel buttons or `search` for 1–3 independent native queries. One query may include `result` for an exact visible title in a matching result list. Nova checks each step locally. Stop on error and inspect before another decision. Never combine conditional or consequential actions. |
+| `window_action` | macOS only. Read the foreground window or use `press` for one exact control name or `search` to submit the unique search field. For visible web labels use `rendered=true` and optionally `below` a heading. Check the returned observation before continuing. For a fixed series of 2–8 button names the user specified on one native panel, use `sequence`. All buttons must be visible before the first press. Nova checks each control again and stops if the panel changes unexpectedly or no response is observed. For navigation or conditional steps, inspect each result separately. |
 | `ax_read` | Canonical `ax:read`: read semantic labels, text, values, roles, actions, state, and optional bounds through macOS Accessibility or Windows UIA, without a screenshot. Returns an ephemeral snapshot/node protocol and explicit coverage/status. |
 | `read_ui` | Compatibility alias backed by the same `ax_read` traversal and cache generation. |
 | `ax_activate` | Activate an exact actionable node from a fresh `ax_read`; rejects stale snapshot IDs and reports `route=ax\|uia\|web_dom\|element_center`. Every attempt consumes its generation before provider dispatch. |
@@ -941,6 +1014,8 @@ and `ax_read` still return the requested content.
 | `dump_ax` | Read the raw AX/UIA tree for diagnostics and coverage debugging. |
 | `batch_actions` | Run a sequence of input actions in one call. |
 | `wait` | Pause for a specified number of seconds. |
+
+With a compatible Bamboo host and the updated Nova preset, Bamboo preloads the authorized `desktop_task` tool. For a direct command such as “Open Dictionary, search for bamboo”, Bamboo can send an input-free `launch` alongside the model request. The streaming fallback waits for the model to emit the exact user-named app. After the full plan matches the launch, Bamboo passes the process and window IDs in `resume`. Nova rechecks the foreground window before sending input. Switching windows or cancelling stops subsequent input. Already dispatched actions remain in effect. Other hosts can still use one complete call.
 
 `batch_actions` runs at most 64 actions sequentially and stops at the first
 failure, without retry or rollback. Success keeps the newline-separated status

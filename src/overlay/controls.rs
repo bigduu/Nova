@@ -1,6 +1,7 @@
 //! Shared native UI state. Changes to the request invalidate the entire
 //! proposal, even if the user undoes the edit before clicking Approve.
-use super::{zh, Command, Ui, View};
+use super::{activity, zh, Command, Phase, Ui, View};
+use std::time::{Duration, Instant};
 
 pub(crate) fn tr(en: &'static str, cn: &'static str) -> &'static str {
     if zh() {
@@ -39,29 +40,30 @@ pub(super) struct Controls {
     ui: Ui,
     pub view: View,
     submitted: Option<String>,
-    stopping: bool,
+    started: Instant,
+    phase_since: Instant,
+    seconds: Option<u64>,
     checked: Option<std::time::Instant>,
 }
 
 impl Controls {
     pub fn new(ui: Ui) -> Self {
-        let view = ui.latest().unwrap_or_else(|| View {
-            message: String::new(),
-            running: false,
-            approval: None,
-        });
+        let view = ui.latest().unwrap_or_else(|| View::idle(""));
+        let now = Instant::now();
         Self {
             ui,
             view,
             submitted: None,
-            stopping: false,
+            started: now,
+            phase_since: now,
+            seconds: Some(0),
             checked: None,
         }
     }
 
     #[cfg(target_os = "linux")]
     pub fn sample_wayland_window(&mut self) {
-        if self.view.running {
+        if self.view.running() {
             return;
         }
         // Replace the slot so a late result cannot overwrite a newer sample.
@@ -78,7 +80,7 @@ impl Controls {
 
     // The orb must sample the previous app before the input gains focus.
     pub fn capture_target(&mut self, force: bool) {
-        if !self.view.running
+        if !self.view.running()
             && (force
                 || self
                     .checked
@@ -90,18 +92,64 @@ impl Controls {
     }
 
     pub fn update(&mut self) -> bool {
-        let Some(view) = self.ui.latest() else {
-            return false;
-        };
-        if !view.running {
-            self.stopping = false;
-            self.submitted = None;
+        self.update_at(Instant::now())
+    }
+
+    fn update_at(&mut self, now: Instant) -> bool {
+        // The worker acknowledges a local approval asynchronously. Keep the
+        // clock started by the user, even if the acknowledgement arrives late.
+        if let Some(view) = self
+            .ui
+            .latest()
+            .filter(|view| view.phase != Phase::Checking || self.view.phase != Phase::Checking)
+        {
+            if self.view.phase == Phase::Stopping && view.running() {
+                return false;
+            }
+            if !view.running() {
+                self.submitted = None;
+            }
+            if view.phase != self.view.phase {
+                self.phase_since = now;
+                self.seconds = Some(0);
+            }
+            if view.phase == Phase::Waiting
+                && self.view.phase == Phase::Analyzing
+                && now.saturating_duration_since(self.started) < Duration::from_millis(360)
+            {
+                self.view.phase = Phase::Waiting;
+                self.seconds = None;
+                return false;
+            }
+            self.view = view;
+            return true;
         }
-        if self.stopping {
+        if !matches!(
+            self.view.phase,
+            Phase::Waiting
+                | Phase::Checking
+                | Phase::Inspecting
+                | Phase::Executing
+                | Phase::Settling
+        ) {
             return false;
         }
-        self.view = view;
-        true
+        // Keep the initial acknowledgement readable on fast connections.
+        // Answers, approvals and errors always bypass this presentation delay.
+        let elapsed = now.saturating_duration_since(self.started);
+        let seconds = now.saturating_duration_since(self.phase_since).as_secs();
+        if elapsed >= Duration::from_millis(360) && self.seconds != Some(seconds) {
+            self.view.message = self.view.phase.label(seconds);
+            self.seconds = Some(seconds);
+            return true;
+        }
+        false
+    }
+
+    pub fn spinner(&self, reduced: bool) -> Option<u8> {
+        self.view
+            .loading()
+            .then(|| activity::frame(self.started.elapsed(), reduced))
     }
 
     pub fn settings(&self) {
@@ -109,29 +157,32 @@ impl Controls {
     }
 
     pub fn stop(&mut self) {
-        if self.view.running && !self.stopping {
-            self.stopping = true;
-            self.view.approval = None;
+        if self.view.running() && self.view.phase != Phase::Stopping {
+            self.view = View::busy(Phase::Stopping);
             self.ui.send(Command::Stop);
         }
     }
 
     pub fn action(&mut self, tag: usize, goal: String) {
-        if self.stopping {
+        if self.view.phase == Phase::Stopping {
             return;
         }
         match tag {
-            START if !self.view.running && !goal.trim().is_empty() => {
+            START if !self.view.running() && !goal.trim().is_empty() => {
                 self.submitted = Some(goal.clone());
-                self.view.running = true;
-                self.view.approval = None;
-                self.view.message.clear();
+                self.started = Instant::now();
+                self.phase_since = self.started;
+                self.seconds = Some(0);
+                self.view = View::busy(Phase::Analyzing);
                 self.ui.send(Command::Start { goal });
             }
-            APPROVE if self.view.running => {
+            APPROVE if self.view.running() => {
                 if self.submitted.as_ref() != Some(&goal) {
                     self.stop();
                 } else if let Some(id) = self.view.approval.take() {
+                    self.phase_since = Instant::now();
+                    self.seconds = Some(0);
+                    self.view = View::busy(Phase::Checking);
                     self.ui.send(Command::Approve(id));
                 }
             }
@@ -176,7 +227,7 @@ mod tests {
             let mut controls = Controls::new(ui);
             controls.submitted = Some("点击搜索".into());
             updates.send_replace(View {
-                running: true,
+                phase: Phase::Approval,
                 approval: Some(7),
                 ..View::idle("Search")
             });
@@ -192,6 +243,76 @@ mod tests {
         fn click(&mut self) {
             self.controls.action(APPROVE, "点击搜索".into());
         }
+    }
+
+    #[tokio::test]
+    async fn first_frame_is_visible_and_waiting_only_reflows_once_per_second() {
+        let mut f = Fixture::pending();
+        let t = Instant::now();
+        f.controls.started = t;
+        f.controls.view = View::busy(Phase::Analyzing);
+        let initial = f.controls.view.message.clone();
+        assert!(!initial.is_empty());
+        assert_eq!(caption_lines(&f.controls.view), 1);
+        f.updates.send_replace(View::busy(Phase::Waiting));
+        assert!(!f.controls.update_at(t));
+        assert_eq!(f.controls.view.message, initial);
+        assert_eq!(f.controls.spinner(true), Some(0));
+        let updates: Vec<_> = (1..=3000)
+            .filter(|ms| f.controls.update_at(t + Duration::from_millis(*ms)))
+            .collect();
+        assert_eq!(updates, [360, 1000, 2000, 3000]);
+        assert_eq!(f.controls.view.message, Phase::Waiting.label(3));
+        assert_eq!(caption_lines(&f.controls.view), 1);
+        f.updates.send_replace(View::idle("Finished"));
+        assert!(f.controls.update_at(t + Duration::from_millis(3001)));
+        assert_eq!(f.controls.spinner(false), None);
+        assert!(!f.controls.update_at(t + Duration::from_secs(6)));
+        assert_eq!(f.controls.view.message, "Finished");
+    }
+
+    #[tokio::test]
+    async fn verifying_does_not_count_approval_time_or_restart_on_ack() {
+        let mut f = Fixture::pending();
+        f.controls.started = Instant::now() - Duration::from_secs(8);
+        f.controls.phase_since = f.controls.started;
+        f.click();
+        let now = Instant::now();
+        assert!(!f.controls.update_at(now));
+        assert_eq!(f.controls.view.message, Phase::Checking.label(0));
+        assert!(f.controls.update_at(now + Duration::from_secs(1)));
+        f.updates.send_replace(View::busy(Phase::Checking));
+        assert!(!f.controls.update_at(now + Duration::from_millis(1200)));
+        assert_eq!(f.controls.view.message, Phase::Checking.label(1));
+    }
+
+    #[tokio::test]
+    async fn approval_interrupts_loading_and_stop_cannot_restart_it() {
+        let mut f = Fixture::pending();
+        f.controls.view = View::busy(Phase::Analyzing);
+        f.updates.send_replace(View::busy(Phase::Waiting));
+        f.controls.update();
+        assert!(f.controls.spinner(false).is_some());
+        f.updates.send_replace(View {
+            phase: Phase::Approval,
+            approval: Some(9),
+            ..View::idle("Approve?")
+        });
+        assert!(f.controls.update());
+        assert_eq!(f.controls.spinner(false), None);
+        assert_eq!(f.controls.view.message, "Approve?");
+        f.click();
+        assert_eq!(f.controls.view.phase, Phase::Checking);
+        assert_eq!(f.approvals.try_recv().unwrap(), 9);
+        f.updates.send_replace(View::busy(Phase::Executing));
+        assert!(f.controls.update());
+        assert!(f.controls.spinner(false).is_some());
+        f.controls.stop();
+        assert_eq!(f.controls.spinner(false), None);
+        f.updates.send_replace(View::busy(Phase::Settling));
+        assert!(!f.controls.update());
+        assert_eq!(f.controls.view.phase, Phase::Stopping);
+        assert!(!f.controls.view.message.is_empty());
     }
 
     #[tokio::test]
@@ -218,7 +339,7 @@ mod tests {
         f.controls.stop();
         assert!(f.cancel.is_cancelled());
         f.updates.send_replace(View {
-            running: true,
+            phase: Phase::Approval,
             approval: Some(8),
             ..View::idle("Save")
         });
@@ -228,6 +349,6 @@ mod tests {
         assert!(f.approvals.try_recv().is_err());
         f.updates.send_replace(View::idle(""));
         assert!(f.controls.update());
-        assert!(!f.controls.view.running);
+        assert!(!f.controls.view.running());
     }
 }

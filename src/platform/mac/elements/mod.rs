@@ -38,8 +38,11 @@ mod geometry;
 mod search;
 pub(crate) use attrs::process_is_trusted;
 pub(crate) use search::Search;
+pub mod foreground;
 mod hittest;
+mod live;
 mod model;
+pub use live::{read_live_scene, LiveScene};
 mod semantic;
 mod target;
 pub use target::active_window_id;
@@ -111,6 +114,14 @@ impl UiTree for MacUiTree {
             }
         }
         Ok(snapshot)
+    }
+
+    fn read_window_snapshot(
+        &self,
+        target: &UiTarget,
+        options: UiSnapshotOptions,
+    ) -> Result<UiSnapshot, UiReadError> {
+        live::window_snapshot(target, options)
     }
 
     fn collect_actionable(

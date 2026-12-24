@@ -1,0 +1,13 @@
+run,app,pair,mode,chat_post_ms,model_request_ms,first_delta_ms,nova_dispatch_ms,process_start_ms,first_frame_ms,last_tool_ms,reply_ms,timeout_ms,result
+1,Calculator,1,stream,26,750,2326,2954,3341,4018,5194,7252,,pass
+2,Calculator,1,parallel,22,512,2008,512,663,1170,4568,7438,,pass
+3,App Store,1,parallel,25,483,1992,483,562,1130,6251,8307,,pass
+4,App Store,1,stream,26,1262,3121,3121,3205,3771,6561,,78190,reply_timeout
+5,Dictionary,1,stream,22,1567,3006,6707,8217,10110,12266,14479,,pass
+6,Dictionary,1,parallel,18,830,2665,830,1194,2239,5991,11213,,pass
+7,Calculator,2,parallel,23,729,2986,729,1008,,4490,9402,,pass
+8,Calculator,2,stream,21,1567,3092,5003,6126,6931,8508,10644,,pass
+9,App Store,2,stream,21,1431,3637,3638,3753,4452,8472,10540,,pass
+10,App Store,2,parallel,36,731,2201,731,927,1606,7420,9892,,pass
+11,Dictionary,2,parallel,24,757,2776,757,1039,1695,5732,8663,,pass
+12,Dictionary,2,stream,21,1433,3148,3150,4192,4913,7666,9829,,pass

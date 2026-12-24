@@ -24,7 +24,7 @@ def trial(binary, fixture, env, measure, mode='local'):
 
 
 def measure(binary, title, env, app):
-    # Include process startup, window selection, both frames, dispatch and
+    # Include process startup, window selection, approval checks, dispatch and
     # exact status readback. Exclude fixture construction and human think time.
     command = [binary, "live", "--window", title, "--port", "1", "--execute",
                "--max-steps", "1", "--expect", "Demo — Complete", "click Start Demo"]

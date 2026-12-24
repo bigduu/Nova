@@ -248,6 +248,8 @@ fn early_capture_requires_a_verified_transition() {
         complete: true,
         buttons: names.iter().map(|s| (s.to_string(), 4, 8)).collect(),
         expected_visible: false,
+        #[cfg(target_os = "macos")]
+        scene: None,
     };
     let before = snapshot(&["Next"]);
     let after = snapshot(&["Finish"]);
@@ -355,4 +357,168 @@ async fn simple_requests_skip_the_llm_and_streamed_hints_resolve_on_the_new_page
         serde_json::from_str(requests[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
     assert_eq!(content["local_match"], true);
     assert_eq!(content["buttons"], json!({"1":"Next"}));
+}
+
+#[tokio::test]
+async fn windowless_stream_pins_bamboo_and_only_accepts_one_public_lookup() {
+    use crate::{Cli, Commands};
+    use clap::Parser;
+    const SEARCH: &str = "{\"intent\":\"search\",\"engine\":\"bing\"}\n{\"query\":\"Rust & C++\"}";
+    let (port, calls) = host(vec![
+        SEARCH,
+        "{\"intent\":\"clarify\"}\n{\"question\":\"哪个城市？\"}",
+        r#"{"intent":"window"}"#,
+        r#"{"intent":"stop"}"#,
+        r#"{"intent":"search"}"#,
+        "{\"intent\":\"search\"}\n{\"query\":\"one\",\"url\":\"bad\"}",
+        "{\"intent\":\"search\"}\n{\"query\":\"one\"}\n{\"query\":\"two\"}",
+        "{\"intent\":\"clarify\"}\n{\"query\":\"one\"}",
+        "{\"intent\":\"search\"}\n{\"query\":\"bad\\nquery\"}",
+        SEARCH,
+    ])
+    .await;
+    let goal = "用必应帮我查查 Rust & C++";
+    let Some(Commands::Live {
+        task: Some(mut opts),
+    }) = Cli::try_parse_from([
+        "nova",
+        "live",
+        "--stream",
+        "--port",
+        &port.to_string(),
+        "--model",
+        MODEL,
+        goal,
+    ])
+    .unwrap()
+    .command
+    else {
+        panic!()
+    };
+    assert!(!opts.execute);
+    assert_eq!(
+        search_query(&opts).await.unwrap(),
+        (SearchEngine::Bing, "Rust & C++".into())
+    );
+    for expected in ["哪个城市？", "--window", "No clear search"] {
+        assert!(search_query(&opts)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains(expected));
+    }
+    for _ in 0..5 {
+        assert!(search_query(&opts).await.is_err());
+    }
+    opts.engine = Some(SearchEngine::Google);
+    assert!(search_query(&opts)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("conflicts"));
+    assert!(Cli::try_parse_from(["nova", "live", "--stream", "--search", "test"]).is_err());
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 10);
+    for body in calls.iter() {
+        assert_eq!(body["model"], format!("magpie/{MODEL}"));
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["reasoning_effort"], "none");
+        assert_eq!(body["messages"][1], json!({"role":"user","content":goal}));
+        assert!(body.get("tools").is_none() && body.get("bamboo_require_vision").is_none());
+    }
+}
+
+#[tokio::test]
+async fn clarification_only_names_visible_candidates_after_the_complete_stream() {
+    use super::super::stream::Clarification;
+    for (reply, valid) in [
+        (r#"{"clarify":[1,2]}"#, true),
+        (r#"{"clarify":[0,2]}"#, false),
+        (r#"{"clarify":[1,1]}"#, false),
+        (r#"{"clarify":[1,3]}"#, false),
+        (r#"{"clarify":[1,2],"question":"invented"}"#, false),
+        ("{\"clarify\":[1,2]}\n{\"press\":[1,1,2]}", false),
+        ("{\"action\":\"vision\"}\n{\"clarify\":[1,2]}", false),
+    ] {
+        let (port, calls) = host(vec![reply]).await;
+        let opts = Options {
+            port: Some(port),
+            stream: true,
+            goal: "帮我导出，接着按“Finish”".into(),
+            ..options()
+        };
+        let model = ModelClient::connect(port, None).await.unwrap();
+        let buttons = ["Export PDF", "Export CSV"];
+        let err = Plan::streamed(&model, &opts, &buttons, &Controls::default())
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.is::<Clarification>(), valid, "{reply} {err}");
+        if valid {
+            assert!(buttons.iter().all(|name| err.to_string().contains(name)));
+        }
+        assert_eq!(calls.lock().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+#[ignore = "sends synthetic command text and button labels to Bamboo DeepSeek Flash on NOVA_TEST_BAMBOO_PORT"]
+async fn bamboo_deepseek_live_stream_resolves_semantics_without_desktop_access() {
+    let port = std::env::var("NOVA_TEST_BAMBOO_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let model = ModelClient::connect(port, Some("remote-magpie/auto/deepseek-flash"))
+        .await
+        .unwrap();
+    let preview = |goal: &str| Options {
+        goal: goal.into(),
+        port: Some(port),
+        stream: true,
+        execute: false,
+        max_steps: 4,
+        ..options()
+    };
+    let controls = Controls {
+        complete: true,
+        buttons: ["Next", "Cancel", "Finish", "Previous"]
+            .into_iter()
+            .map(|s| (s.into(), 0, 0))
+            .collect(),
+        ..Controls::default()
+    };
+    let plan = Plan::streamed(
+        &model,
+        &preview("先到下一页，再结束向导"),
+        &controls.labels(),
+        &controls,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        plan.pending.into_iter().collect::<Vec<_>>(),
+        [Target::Exact("Next".into()), Target::Exact("Finish".into())]
+    );
+    let err = Plan::streamed(
+        &model,
+        &preview("帮我选一下导出"),
+        &["Export PDF", "Export CSV"],
+        &controls,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(err.is::<super::super::stream::Clarification>(), "{err}");
+    assert!(matches!(
+        model.stream_search("不要搜索天气").await.unwrap(),
+        Action::Stop {}
+    ));
+    assert!(matches!(
+        model.stream_search("帮我查查明天天气").await.unwrap(),
+        Action::Clarify { .. }
+    ));
+    assert!(
+        matches!(model.stream_search("用必应帮我查一下 Rust 异步编程").await.unwrap(), Action::Search {engine: Some(SearchEngine::Bing),query} if query.contains("Rust"))
+    );
 }
