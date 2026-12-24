@@ -415,10 +415,10 @@ python3 scripts/package-live-local.py --model-only minilm-zh-en-v1.zip
 | --- | --- |
 | macOS 14+（独立桌面应用） | [Nova.app 开发预览版](#novaapp-开发预览版)，支持 Apple 芯片与 Intel |
 | macOS 14+（Homebrew） | `brew install bigduu/tap/nova` |
-| macOS 14+（手动） | [`nova-v0.3.8-universal-apple-darwin.tar.gz`](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-universal-apple-darwin.tar.gz) |
-| Windows x86_64 | [`nova-v0.3.8-x86_64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-x86_64-pc-windows-msvc.zip) |
-| Windows ARM64 | [`nova-v0.3.8-aarch64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-aarch64-pc-windows-msvc.zip) |
-| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-aarch64-unknown-linux-gnu.tar.gz) · [配置说明](#linux-桌面版) |
+| macOS 14+（手动） | [`nova-v0.3.9-universal-apple-darwin.tar.gz`](https://github.com/bigduu/Nova/releases/download/v0.3.9/nova-v0.3.9-universal-apple-darwin.tar.gz) |
+| Windows x86_64 | [`nova-v0.3.9-x86_64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.9/nova-v0.3.9-x86_64-pc-windows-msvc.zip) |
+| Windows ARM64 | [`nova-v0.3.9-aarch64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.9/nova-v0.3.9-aarch64-pc-windows-msvc.zip) |
+| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.9/nova-v0.3.9-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.9/nova-v0.3.9-aarch64-unknown-linux-gnu.tar.gz) · [配置说明](#linux-桌面版) |
 
 ### Linux 桌面版
 
@@ -502,6 +502,7 @@ macOS 上产物是 `target/release/nova`，Windows 上是 `target/release/nova.e
 | 途径 | 能用到什么 |
 | --- | --- |
 | [已发布的 v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0)（Homebrew 和 release 压缩包） | 截图、`zoom_region`、OCR、编号标记与 `click_mark`、鼠标键盘输入、含 `ax_read` / `read_ui` / `ax_activate` 的 AX/UIA 操作、`inspect_app`、托管的 `nova mcp`、Nova.app 开发预览版、需逐页配对的 [Chrome 桥](chrome/README.md)、窗口/应用、剪贴板、`batch_actions`（64 步上限 + 结构化失败）、`wait`。 |
+| [v0.3.9](https://github.com/bigduu/Nova/releases/tag/v0.3.9) | Nova Live 显示执行进度，支持流式操作和取消。macOS 可在打开应用后核验目标窗口并连续操作。移除旧版 Chrome DevTools 启动工具。 |
 | [v0.3.8](https://github.com/bigduu/Nova/releases/tag/v0.3.8) | Nova Live、CLI 和 Bamboo 使用同一个 npm 包。 |
 | [v0.3.7](https://github.com/bigduu/Nova/releases/tag/v0.3.7) | 运行 `nova live` 打开悬浮球，附带任务时在终端预览。保留 `nova overlay`。 |
 | [v0.3.6](https://github.com/bigduu/Nova/releases/tag/v0.3.6) | 发布 Linux x64 和 ARM64 桌面版，支持原生模型中心、悬浮球、X11、Wayland 屏幕共享与无障碍操作。 |
@@ -1023,7 +1024,7 @@ cargo clippy --all-targets
 正式发布时将操作改为 `publish`。重试会复用已签名的 GitHub Release，无需重新构建。
 
 ```sh
-version=0.3.8
+version=0.3.9
 gh workflow run publish-cli-npm.yml --repo bigduu/Nova --ref master \
   -f version="$version" -f release_commit="$(git rev-parse "v$version^{commit}")" -f operation=verify
 ```
