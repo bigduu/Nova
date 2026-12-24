@@ -420,7 +420,8 @@ impl Window for Desktop {
         self.check_pointer()
     }
     fn dispatched(&mut self) {
-        self.guarding_input = self.panel_cancel.is_none();
+        // AT-SPI actions on Wayland have no global pointer to monitor.
+        self.guarding_input = self.panel_cancel.is_none() && !self.semantic_only();
     }
 
     #[cfg(target_os = "linux")]
@@ -556,6 +557,32 @@ mod tests {
             height: 200.,
             is_visible: true,
         }
+    }
+
+    #[test]
+    fn semantic_dispatch_keeps_verification_pointer_free_and_cancellable() {
+        let mut desktop = Desktop {
+            query: "Demo".into(),
+            target: select("Demo", &[window(1, "Demo")]).unwrap(),
+            pointer: None,
+            panel_cancel: None,
+            guarding_input: false,
+            #[cfg(target_os = "macos")]
+            first_observation: true,
+        };
+        desktop.approved().unwrap();
+        desktop.dispatched();
+        desktop.check_pointer().unwrap();
+
+        let cancel = tokio_util::sync::CancellationToken::new();
+        desktop.panel_cancel = Some(cancel.clone());
+        cancel.cancel();
+        assert!(desktop.check_pointer().is_err());
+
+        desktop.panel_cancel = None;
+        desktop.pointer = Some(Pointer((0., 0.)));
+        desktop.dispatched();
+        assert!(desktop.guarding_input);
     }
 
     #[test]
