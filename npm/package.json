@@ -1,6 +1,6 @@
 {
   "name": "@bigduu/nova",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "Nova Live, desktop automation CLI and signed Bamboo integration for macOS, Windows and Linux (X11 and Wayland).",
   "keywords": [
     "mcp",

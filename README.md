@@ -517,10 +517,10 @@ confirmation, input and status verification. Set `BAMBOO_PORT` for a custom port
 | --- | --- |
 | macOS 14+ (standalone app) | [Nova.app development preview](#novaapp-development-preview) for Apple Silicon and Intel |
 | macOS 14+ (Homebrew) | `brew install bigduu/tap/nova` |
-| macOS 14+ (manual) | [`nova-v0.3.8-universal-apple-darwin.tar.gz`](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-universal-apple-darwin.tar.gz) |
-| Windows x86_64 | [`nova-v0.3.8-x86_64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-x86_64-pc-windows-msvc.zip) |
-| Windows ARM64 | [`nova-v0.3.8-aarch64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-aarch64-pc-windows-msvc.zip) |
-| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.8/nova-v0.3.8-aarch64-unknown-linux-gnu.tar.gz) · [Setup](#linux-desktop) |
+| macOS 14+ (manual) | [`nova-v0.3.9-universal-apple-darwin.tar.gz`](https://github.com/bigduu/Nova/releases/download/v0.3.9/nova-v0.3.9-universal-apple-darwin.tar.gz) |
+| Windows x86_64 | [`nova-v0.3.9-x86_64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.9/nova-v0.3.9-x86_64-pc-windows-msvc.zip) |
+| Windows ARM64 | [`nova-v0.3.9-aarch64-pc-windows-msvc.zip`](https://github.com/bigduu/Nova/releases/download/v0.3.9/nova-v0.3.9-aarch64-pc-windows-msvc.zip) |
+| Linux | [x64](https://github.com/bigduu/Nova/releases/download/v0.3.9/nova-v0.3.9-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/bigduu/Nova/releases/download/v0.3.9/nova-v0.3.9-aarch64-unknown-linux-gnu.tar.gz) · [Setup](#linux-desktop) |
 
 ### Linux desktop
 
@@ -631,6 +631,7 @@ unrelated project. The npm package is `@bigduu/nova` (see above).
 | Path | What you get |
 | --- | --- |
 | [Published v0.3.0](https://github.com/bigduu/Nova/releases/tag/v0.3.0) (Homebrew and release archives) | Screenshots, `zoom_region`, OCR, numbered marks with `click_mark`, mouse/keyboard input, AX/UIA actions including `ax_read` / `read_ui` / `ax_activate`, `inspect_app`, managed `nova mcp`, Nova.app development preview, consent-based [Chrome bridge](chrome/README.md), windows/apps, clipboard, `batch_actions` (64-step limit + structured failure), `wait`. |
+| [v0.3.9](https://github.com/bigduu/Nova/releases/tag/v0.3.9) | Nova Live streams actions, shows progress and supports cancellation. macOS verifies the target window for multi-step tasks. The legacy Chrome DevTools launcher has been removed. |
 | [v0.3.8](https://github.com/bigduu/Nova/releases/tag/v0.3.8) | One npm package for Nova Live, the CLI and Bamboo. |
 | [v0.3.7](https://github.com/bigduu/Nova/releases/tag/v0.3.7) | Run `nova live` to open the floating orb or pass a task for a terminal preview. `nova overlay` remains available. |
 | [v0.3.6](https://github.com/bigduu/Nova/releases/tag/v0.3.6) | Ships Linux x64 and ARM64 desktop builds with the native model center, floating panel, X11, Wayland screen sharing and accessible actions. |
@@ -949,7 +950,7 @@ Use the app archive and connector from the same release.
 
 ```sh
 nova app status
-nova app install --archive /absolute/path/to/nova-v0.3.8-universal-apple-darwin-development-app.zip \
+nova app install --archive /absolute/path/to/nova-v0.3.9-universal-apple-darwin-development-app.zip \
   --sha256 <64-hex-digits-from-a-trusted-release-or-catalogue>
 ```
 
@@ -1341,7 +1342,7 @@ its full tag commit and `operation=verify`. To publish, change the operation to
 `publish`. This reuses the signed GitHub Release without rebuilding it.
 
 ```sh
-version=0.3.8
+version=0.3.9
 gh workflow run publish-cli-npm.yml --repo bigduu/Nova --ref master \
   -f version="$version" -f release_commit="$(git rev-parse "v$version^{commit}")" -f operation=verify
 ```
